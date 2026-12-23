@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { hexToHsl, hslToHex, parseHex } from '../../public/colors.mjs';
-import { visible } from '../../public/dom.mjs';
+import { visible, visiblePath } from '../../public/dom.mjs';
 import { largest, parts, scales } from '../../public/scale.mjs';
 import { errorText, formatDate, formatSize, strings } from '../../public/strings.mjs';
 import { pick } from '../../public/versions.mjs';
@@ -12,6 +12,7 @@ test('sizes use B, KB and MB with a comma', () => {
   assert.deepEqual([0, 1023, 1024, 1536, 1024 ** 2 - 1, 1024 ** 2, 17 * 1024 ** 2].map(formatSize),
     ['0 B', '1023 B', '1,0 KB', '1,5 KB', '1,0 MB', '1,0 MB', '17,0 MB']);
   assert.equal(formatDate(new Date(2026, 0, 5, 7, 3)), '05.01.2026 07:03');
+  assert.equal(formatDate(new Date(99999999999999 * 1000)), 'data nieznana');
 });
 
 test('numerals are inflected', () => {
@@ -66,6 +67,8 @@ test('characters that would hide or reorder a name become visible', () => {
   assert.equal(visible('\u202Etxt.exe \ud800'), '<U+202E>txt.exe <U+D800>');
   assert.equal(visible('zażółć 👨‍👩‍👧 ❤️ 1️⃣ 日本'), 'zażółć 👨‍👩‍👧 ❤️ 1️⃣ 日本');
   assert.equal(visible('pl\u00adain\u200d.txt\u00a0'), 'pl<U+00AD>ain<U+200D>.txt␣');
+  assert.equal(visiblePath('a\u00a0b c '), 'a<U+00A0>b c␣');
+  assert.equal(visible('a\u00a0b'), 'a\u00a0b', 'usual in a sentence');
   const start = performance.now();
   visible(`a${' '.repeat(200_000)}b`);
   assert.ok(performance.now() - start < 200, 'a long run of spaces costs nothing');

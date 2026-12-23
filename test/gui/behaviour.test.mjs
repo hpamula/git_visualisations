@@ -41,6 +41,102 @@ together('behaviour', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('a browser that does not keep the session is told so', async (t) => {
+    const { mock, page } = await shared.open(t, { logIn: false });
+    mock.fail('/api/repos', 401, 'unauthorized');
+    await page.locator('main input').fill(mock.password);
+    await page.locator('main input').press('Enter');
+    await page.getByText('przeglądarka nie przyjęła ciasteczka').waitFor();
+  });
+
+  test('the newest version is the tip of the default branch, not the first of the list', async (t) => {
+    const { mock, page } = await shared.open(t, {
+      address: '#repo=garden',
+      prepare: ({ repos }) => repos.get('garden').commit('Newer aside', { 'x.txt': 1 }, { branch: 'aside' }),
+    });
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await selectedShas(page), [mock.repos.get('garden').head]);
+    assert.equal(await hash(page), '#repo=garden');
+    // Everything known about a version is on the screen.
+    const details = page.locator('.version .details');
+    assert.match(await details.nth(0).innerText(), /gałąź aside/);
+    assert.match(await details.nth(1).innerText(), /[0-9a-f]{8}\s+\d\d\.\d\d\.\d{4} \d\d:\d\d\s+tag v2\.0\.0\s+tag v2\.0\.0-<i>rc<\/i>/);
+    assert.match(await page.locator('.facts').innerText(), /\d\d\.\d\d\.\d{4} \d\d:\d\d\s+<u>Mallory<\/u>\s+15 plików/);
+  });
+
+  test('sizes that arrive late are asked for again', async (t) => {
+    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    await refreshed(page);
+    const repo = mock.repos.get('garden');
+    const late = repo.make('Late', {}, { unknown: ['late.bin'] });
+    Object.assign(late, { changes: { 'late.bin': 5000 } });
+    repo.commits.push(late);
+    repo.head = late.sha;
+    await page.clock.install();
+    await page.getByText('odśwież', { exact: true }).click();
+    await waitForFiles(page, 'Late');
+    const row = page.locator('.file').filter({ hasText: 'late.bin' });
+    await row.getByText('brak treści').waitFor();
+    late.unknown = [];
+    repo.find(shasOf(mock, 'garden')[1]).unknown = [];
+    await page.clock.runFor(11_000);
+    await row.locator('.part').waitFor();
+    assert.equal(await row.getByText('brak treści').count(), 0);
+  });
+
+  test('a comparison that failed is asked for again even without the remote', async (t) => {
+    const { mock, page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, 'Hostile');
+    mock.fail('/compare/', 500, 'internal');
+    await versions(page).nth(2).locator('.check').click();
+    await title(page).getByText('błąd serwera').waitFor();
+    mock.fail('/compare/');
+    await page.getByText('odśwież', { exact: true }).click();
+    await waitForFiles(page, '→');
+  });
+
+  test('versions that disappear and come back', async (t) => {
+    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    await refreshed(page);
+    const repo = mock.repos.get('garden');
+    repo.commits.at(-1).unknown = [];
+    const refresh = () => page.getByText('odśwież', { exact: true }).click();
+    await refresh();
+    await page.locator('.unknown').waitFor({ state: 'detached' });
+    const { commits, head } = repo;
+    Object.assign(repo, { commits: [], head: null });
+    await refresh();
+    await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
+    Object.assign(repo, { commits, head });
+    await refresh();
+    await waitForFiles(page, 'Hostile');
+    assert.equal(await page.locator('.file').count(), 15);
+  });
+
+  test('focus is visible on everything reached with Tab', async (t) => {
+    const { page } = await shared.open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    await page.getByText('kolory', { exact: true }).click();
+    await page.locator('.swatch').first().click();
+    await page.locator('.repos button').first().focus();
+    const seen = new Set();
+    for (let i = 0; i < 45; i += 1) {
+      await page.keyboard.press('Tab');
+      const { kind, outline } = await page.evaluate(() => {
+        const element = document.activeElement;
+        return { kind: `${element.tagName} ${element.type ?? ''} ${element.className}`, outline: getComputedStyle(element).outline };
+      });
+      if (kind.startsWith('BODY')) break;
+      seen.add(kind.trim());
+      assert.match(outline, /rgb\(77, 163, 255\) solid 2px/, kind);
+    }
+    for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', 'DIV  files']) {
+      assert.ok(seen.has(kind), `${kind} is reachable: ${[...seen]}`);
+    }
+  });
+
   test('starts with the first repository and its newest version', async (t) => {
     const { mock, page } = await shared.open(t);
     const { head } = mock.repos.get('landscape');
@@ -163,14 +259,23 @@ together('behaviour', () => {
     await page.waitForFunction(() => document.querySelectorAll('.version').length === 2002);
     assert.equal(await place(), before);
     assert.deepEqual(await selectedShas(page), [chosen]);
-    assert.equal(await page.locator('.files').evaluate((list) => list.scrollTop), 3000);
+    const scrolled = () => page.locator('.files').evaluate((list) => list.scrollTop);
+    assert.equal(await scrolled(), 3000);
+    await versions(page).nth(2).locator('.check').evaluate((check) => check.click());
+    await waitForFiles(page, '→');
+    assert.equal(await scrolled(), 0, 'a comparison is another list, shown from its top');
   });
 
   test('returning to the tab refreshes at most every 30 seconds', async (t) => {
+    const start = Date.now();
     const { mock, page } = await shared.open(t);
     await waitForFiles(page, /./);
     await refreshed(page);
     const count = () => mock.requests.filter(isRefresh).length;
+    await returnToTab(page);
+    await page.waitForTimeout(200);
+    assert.equal(count(), 1);
+    await page.clock.setFixedTime(start + 29_900);
     await returnToTab(page);
     await page.waitForTimeout(200);
     assert.equal(count(), 1);

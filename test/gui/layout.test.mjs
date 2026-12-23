@@ -211,6 +211,8 @@ together('layout', () => {
       return whole.right > side.right + 1 || sha.scrollWidth > sha.clientWidth + 1;
     }));
     assert.equal(cut, false, 'a long subject does not cut the other SHA');
+    const short = await page.locator('.side .subject').first().evaluate((subject) => subject.scrollWidth <= subject.clientWidth);
+    assert.ok(short, 'a long subject does not cut a short one');
   });
 
   test('the scale is chosen in the header and remembered', async (t) => {
@@ -237,22 +239,32 @@ together('layout', () => {
 
   // What is painted: walls of 1 px, a hole that is gone under 2 px, letters that nothing crosses.
   test('frames on the screen', async (t) => {
-    const { page } = await shared.open(t, { address: '#repo=garden' });
+    // A failed refresh, because a successful one would draw the rows again.
+    const { page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, 'Hostile');
+    await page.getByText('nie udało się odświeżyć').waitFor();
     await waitForFiles(page, 'Hostile');
     const sizes = [1, 1.6, 2, 2.3, 2.49, 2.5, 3, 3.5, 40.3];
-    await page.evaluate((list) => list.forEach((size, index) => {
+    const differences = [1, 1.6, 12]; // after a common part of 10 px
+    await page.evaluate((rows) => rows.forEach(({ widths, nameLeft }, index) => {
       const file = document.querySelectorAll('.file')[index];
       file.querySelectorAll('.part').forEach((part) => part.remove());
-      const part = document.createElement('span');
-      part.className = 'part accent';
-      part.style.width = `${size}px`;
-      file.prepend(part);
-      file.querySelector('.name').style.left = size === list.at(-1) ? '30px' : '100px'; // crosses the last one
-    }), sizes);
+      file.prepend(...widths.map((width, i) => {
+        const part = document.createElement('span');
+        part.className = `part ${i ? 'removed' : 'accent'}`;
+        part.style.width = `${width}px`;
+        return part;
+      }));
+      file.querySelector('.name').style.left = `${nameLeft}px`;
+    }), [
+      ...sizes.map((size) => ({ widths: [size], nameLeft: size === sizes.at(-1) ? 30 : 100 })), // crosses the last one
+      ...differences.map((size) => ({ widths: [10, size], nameLeft: 100 })),
+    ]);
     const box = await page.locator('.files').boundingBox();
-    const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 60, height: sizes.length * 24 });
+    const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 60, height: (sizes.length + differences.length) * 24 });
     const columns = Array.from({ length: 60 }, (_, x) => x);
-    const accent = (index, y) => columns.filter((x) => pixels[(index * 24 + y) * width + x] === 0x4da3ff);
+    const painted = (colour, index, y) => columns.filter((x) => pixels[(index * 24 + y) * width + x] === colour);
+    const accent = (index, y) => painted(0x4da3ff, index, y);
     sizes.forEach((size, index) => {
       const end = Math.round(size);
       const whole = columns.slice(0, end);
@@ -262,6 +274,52 @@ together('layout', () => {
       const walls = size === sizes.at(-1) ? [0] : [...new Set([0, end - 1])];
       for (const y of [1, 10, 18]) assert.deepEqual(accent(index, y), walls, `inside of ${size} px, line ${y}`);
     });
+    differences.forEach((size, i) => {
+      const index = sizes.length + i;
+      const end = 10 + Math.round(size);
+      assert.deepEqual(accent(index, 0), columns.slice(0, 10));
+      assert.deepEqual(accent(index, 10), [0, 9], 'the common part has both walls');
+      assert.deepEqual(painted(0xff6b6b, index, 0), columns.slice(10, end), `difference of ${size} px`);
+      assert.deepEqual(painted(0xff6b6b, index, 10), [...new Set([10, end - 1])], 'the difference has its own walls');
+    });
+  });
+
+  test('the view scrolls sideways exactly as far as the longest name', async (t) => {
+    const names = {
+      'plain Latin that fits': `${'a'.repeat(73)}.md`,
+      Cyrillic: 'документы/отчёты/ежеквартальный-отчёт-за-год.txt',
+      'joined emoji': `${'👨‍👩‍👧'.repeat(12)}.txt`,
+      'wide signs': `${'\u2705'.repeat(80)}.txt`,
+      'very wide signs': `docs/${'\u2e3b'.repeat(20)}.txt`,
+      'long Latin': `docs/${'long-'.repeat(40)}.txt`,
+    };
+    const { page } = await shared.open(t, {
+      width: 900,
+      address: '#repo=meadow',
+      prepare: ({ repos }) => Object.entries(names).forEach(([subject, path], index) => repos.get('meadow')
+        .commit(subject, { [Object.values(names)[index - 1] ?? 'none']: null, [path]: 100 })),
+    });
+    for (const subject of Object.keys(names).reverse()) {
+      await versions(page).filter({ hasText: subject }).first().click();
+      await waitForFiles(page, subject);
+      const { view, scroll, end } = await page.evaluate(() => {
+        const list = document.querySelector('.files');
+        const right = document.querySelector('.name').getBoundingClientRect().right + list.scrollLeft;
+        return { view: list.clientWidth, scroll: list.scrollWidth, end: right - list.getBoundingClientRect().left };
+      });
+      assert.ok(scroll >= end - 0.5, `${subject}: the whole name can be reached`);
+      assert.ok(scroll <= Math.max(view, end + 2), `${subject}: ${scroll} px for a name of ${end} px in ${view} px`);
+    }
+  });
+
+  test('directories written from right to left keep their order', async (t) => {
+    const { page } = await shared.open(t, {
+      address: '#repo=meadow', prepare: ({ repos }) => repos.get('meadow').commit('Right to left', { 'אבג/דהו/file.txt': 5 }),
+    });
+    await waitForFiles(page, 'Right to left');
+    const [first, second] = await page.locator('.segment').evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().left));
+    assert.ok(first < second);
+    assert.equal(await page.locator('.name').innerText(), 'אבג/דהו/file.txt');
   });
 
   test('hostile names are text in one row, not cut and not wrapped', async (t) => {

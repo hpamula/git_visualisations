@@ -79,6 +79,48 @@ together('palette', () => {
     });
   }
 
+  for (const theme of THEMES) {
+    test(`colours of texts: ${theme}`, async (t) => {
+      const { page } = await shared.open(t, { theme, address: '#repo=garden' });
+      await waitForFiles(page, 'Hostile');
+      await versions(page).nth(3).locator('.check').click();
+      await waitForFiles(page, '→');
+      await page.getByText('wszystkie', { exact: true }).click();
+      const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+      const colours = Object.fromEntries(ROLES.map((role, index) => [role, rgb(DEFAULTS[theme][index])]));
+      const expected = {
+        '.facts .added': 'added', '.facts .removed': 'removed', '.facts .changed': 'accent',
+        '.sign.added': 'added', '.sign.removed': 'removed', '.sign.changed': 'accent',
+        '.directory': 'muted', '.unknown': 'muted', '.base': 'fg', '.details': 'muted',
+        '.version[aria-selected=true] .subject': 'accent', '.version[aria-selected=false] .subject': 'fg',
+        '.repos [aria-pressed=true]': 'accent', '.repos [aria-pressed=false]': 'muted',
+      };
+      for (const [selector, role] of Object.entries(expected)) {
+        const found = await page.locator(selector).first().evaluate((element) => getComputedStyle(element).color);
+        assert.equal(found, colours[role], selector);
+      }
+      const used = await page.evaluate(() => [...new Set([...document.querySelectorAll('body, body *')]
+        .map((element) => getComputedStyle(element).color))]);
+      assert.deepEqual(used.filter((colour) => !Object.values(colours).includes(colour)), []);
+      assert.match(await page.locator('.base').first().evaluate((name) => getComputedStyle(name).fontFamily), /monospace/);
+    });
+  }
+
+  test('a colour chosen in another tab is not lost', async (t) => {
+    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    const other = await page.context().newPage();
+    await other.goto(`${mock.url}/#repo=garden`);
+    await waitForFiles(other, 'Hostile');
+    await page.getByText('kolory', { exact: true }).click();
+    await page.getByLabel('akcent, motyw ciemny').and(page.locator('input')).fill('#ff00ff');
+    await other.waitForFunction(() => document.documentElement.style.getPropertyValue('--dark-accent') === '#ff00ff');
+    await other.locator('.settings').getByText('jasny').click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('git-visualisations')));
+    assert.deepEqual(saved, { theme: 'light', colors: { '--dark-accent': '#ff00ff' } });
+  });
+
   test('changing colours: fields, sliders, wrong values, restoring', async (t) => {
     const { page, problems } = await shared.open(t);
     await waitForFiles(page, /./);
@@ -102,6 +144,10 @@ together('palette', () => {
     await field('akcent, motyw ciemny').fill('#ff00f');
     assert.equal(await field('akcent, motyw ciemny').getAttribute('aria-invalid'), 'true');
     assert.equal(await root('--accent'), '#ff00ff', 'a wrong value changes nothing');
+    const border = () => field('akcent, motyw ciemny').evaluate((input) => getComputedStyle(input).borderTopColor);
+    assert.equal(await border(), 'rgb(255, 107, 107)', 'a wrong value is marked');
+    await field('akcent, motyw ciemny').fill('#ff00ff');
+    assert.equal(await border(), 'rgb(125, 125, 125)');
 
     await swatch('dodane, motyw ciemny').click();
     assert.equal(await page.locator('input[type=range]').count(), 3);
