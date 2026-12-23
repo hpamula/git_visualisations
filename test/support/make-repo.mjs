@@ -110,13 +110,16 @@ class Stream {
   }
 }
 
+// A git hook sets GIT_DIR and the like, which would lead to the wrong repository.
+const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+
 /** Runs git in a repository without the user's own configuration. */
 export function gitIn(dir, args, input) {
   return execFileSync('git', args, {
     cwd: dir,
     input,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    env: { ...cleanEnv(), GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
     stdio: ['pipe', 'pipe', 'pipe'],
   }).trim();
 }
