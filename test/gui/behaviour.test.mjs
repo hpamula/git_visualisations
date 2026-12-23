@@ -1,0 +1,247 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { selectedShas, setUp, subjectOf, title, together, versions, waitForFiles } from './browser.mjs';
+
+const shared = setUp();
+const shasOf = (mock, id) => mock.repos.get(id).versions().versions.map((version) => version.sha);
+const hash = (page) => page.evaluate(() => decodeURIComponent(location.hash));
+const refreshed = (page) => page.locator('.refresh span').filter({ hasText: 'stan z' }).waitFor();
+const returnToTab = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+const isRefresh = (request) => request.endsWith('/refresh');
+
+together('behaviour', () => {
+  test('password: asked for in the page, wrong, right, too many attempts', async (t) => {
+    const { mock, page, problems } = await shared.open(t, { logIn: false });
+    const input = page.locator('main input[type=password]');
+    await input.waitFor();
+    assert.equal(await input.getAttribute('autocomplete'), 'current-password');
+    await input.fill('nope');
+    await page.getByText('wejdź').click();
+    await page.getByText('złe hasło').waitFor();
+    await input.fill(mock.password);
+    await input.press('Enter');
+    await waitForFiles(page, subjectOf(mock, 'landscape', mock.repos.get('landscape').head));
+    assert.equal(await input.count(), 0);
+    assert.ok(!page.url().includes(mock.password));
+
+    // A session that ends later brings the form back and hides the data.
+    mock.logOut();
+    await versions(page).nth(3).click();
+    await input.waitFor();
+    assert.equal(await page.locator('.version, .file, .repos button').count(), 0);
+    for (let i = 0; i < 5; i += 1) {
+      const answer = page.waitForResponse('**/api/login');
+      await input.fill(`wrong ${i}`);
+      await input.press('Enter');
+      await answer;
+      await page.getByText('złe hasło').waitFor();
+    }
+    await input.press('Enter');
+    await page.getByText('za dużo prób').waitFor();
+    assert.deepEqual(problems, []);
+  });
+
+  test('starts with the first repository and its newest version', async (t) => {
+    const { mock, page } = await shared.open(t);
+    const { head } = mock.repos.get('landscape');
+    await waitForFiles(page, subjectOf(mock, 'landscape', head));
+    assert.deepEqual(await selectedShas(page), [head]);
+    assert.equal(await hash(page), '#repo=landscape', 'the newest version is not in the address');
+    assert.deepEqual(await page.locator('.repos button').allInnerTexts(), ['landscape', 'garden', 'meadow']);
+    assert.equal(await versions(page).count(), 2000);
+  });
+
+  test('picking with the mouse', async (t) => {
+    const { mock, page } = await shared.open(t);
+    const shas = shasOf(mock, 'landscape');
+    await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
+    const pickedNow = async (...indexes) => assert.deepEqual(await selectedShas(page), indexes.map((index) => shas[index]));
+
+    await versions(page).nth(2).click();
+    await pickedNow(2);
+    await versions(page).nth(4).locator('.check').click();
+    await pickedNow(2, 4);
+    await versions(page).nth(1).click({ modifiers: ['Control'] });
+    await pickedNow(1, 4);
+    await versions(page).nth(6).click({ modifiers: ['Shift'] });
+    await pickedNow(1, 6);
+    await waitForFiles(page, '→');
+    assert.match(await title(page).innerText(), new RegExp(`${shas[6].slice(0, 8)}[^]*→[^]*${shas[1].slice(0, 8)}`));
+    assert.equal(await hash(page), `#repo=landscape&v=${shas[1]},${shas[6]}`);
+
+    await versions(page).nth(6).locator('.check').click();
+    await pickedNow(1);
+    await versions(page).nth(1).locator('.check').click();
+    await pickedNow(1);
+    assert.equal(await page.evaluate(() => String(getSelection())), '');
+
+    await page.goBack();
+    await pickedNow(1, 6);
+    await page.reload();
+    await waitForFiles(page, '→');
+    await pickedNow(1, 6);
+  });
+
+  test('picking with the keyboard', async (t) => {
+    const { mock, page } = await shared.open(t);
+    const shas = shasOf(mock, 'landscape');
+    await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
+    await page.getByText('odśwież', { exact: true }).focus();
+    await page.keyboard.press('Tab');
+    const focused = () => page.evaluate(() => document.activeElement.dataset.sha);
+    assert.equal(await focused(), shas[0], 'one row takes part in moving with Tab');
+    for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) await page.keyboard.press(key);
+    assert.equal(await focused(), shas[2]);
+    assert.deepEqual(await selectedShas(page), [shas[0]], 'moving does not pick');
+    const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outline);
+    assert.match(outline, /rgb\(77, 163, 255\) solid 2px/);
+
+    await page.keyboard.press('Space');
+    assert.deepEqual(await selectedShas(page), [shas[0], shas[2]]);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await selectedShas(page), [shas[2]]);
+    await page.keyboard.press('End');
+    assert.equal(await focused(), shas.at(-1));
+    await page.keyboard.press('Home');
+    assert.equal(await focused(), shas[0]);
+  });
+
+  test('a late answer does not replace a newer choice', async (t) => {
+    const { mock, page, problems } = await shared.open(t);
+    const shas = shasOf(mock, 'landscape');
+    await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
+    mock.delay(`files/${shas[5]}`, 600);
+    await versions(page).nth(5).click();
+    await versions(page).nth(8).click();
+    await title(page).filter({ hasText: subjectOf(mock, 'landscape', shas[8]) }).waitFor();
+    await page.waitForTimeout(800);
+    await waitForFiles(page, subjectOf(mock, 'landscape', shas[8]));
+    assert.match(await page.locator('.facts').innerText(), new RegExp(shas[8].slice(0, 8)));
+
+    // The same for a slow repository.
+    mock.delay('garden/versions', 600);
+    await page.getByText('garden', { exact: true }).click();
+    await page.getByText('wczytuję…').waitFor();
+    await page.getByText('meadow', { exact: true }).click();
+    await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
+    await page.waitForTimeout(800);
+    assert.equal(await versions(page).count(), 0);
+    assert.equal(await hash(page), '#repo=meadow');
+    assert.deepEqual(problems, []);
+  });
+
+  test('refreshing in the background moves to the new newest version', async (t) => {
+    const { mock, page } = await shared.open(t, {
+      prepare: (server) => {
+        server.repos.get('landscape').commitUpstream('Fresh from upstream', { 'fresh.txt': 10 });
+        server.delay('/refresh', 200);
+      },
+    });
+    await waitForFiles(page, 'Fresh from upstream');
+    await refreshed(page);
+    assert.equal(await versions(page).count(), 2001);
+    assert.equal(await hash(page), '#repo=landscape');
+    assert.equal(mock.requests.filter(isRefresh).length, 1);
+    assert.equal(await versions(page).first().getAttribute('aria-selected'), 'true');
+  });
+
+  test('refreshing keeps the choice and the place in the list', async (t) => {
+    const { mock, page } = await shared.open(t);
+    const repo = mock.repos.get('landscape');
+    await waitForFiles(page, subjectOf(mock, 'landscape', repo.head));
+    await refreshed(page);
+    const chosen = shasOf(mock, 'landscape')[60];
+    const row = page.locator(`[data-sha="${chosen}"]`);
+    await row.click();
+    await page.locator('.files').evaluate((list) => { list.scrollTop = 3000; });
+    const place = () => row.evaluate((element) => element.getBoundingClientRect().top);
+    const before = await place();
+
+    repo.commitUpstream('One more', { 'one.txt': 1 });
+    repo.commitUpstream('And another', { 'two.txt': 2 });
+    await page.getByText('odśwież', { exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.version').length === 2002);
+    assert.equal(await place(), before);
+    assert.deepEqual(await selectedShas(page), [chosen]);
+    assert.equal(await page.locator('.files').evaluate((list) => list.scrollTop), 3000);
+  });
+
+  test('returning to the tab refreshes at most every 30 seconds', async (t) => {
+    const { mock, page } = await shared.open(t);
+    await waitForFiles(page, /./);
+    await refreshed(page);
+    const count = () => mock.requests.filter(isRefresh).length;
+    await returnToTab(page);
+    await page.waitForTimeout(200);
+    assert.equal(count(), 1);
+    await page.clock.setFixedTime(Date.now() + 31_000);
+    const again = page.waitForRequest('**/refresh');
+    await returnToTab(page);
+    await again;
+    await returnToTab(page);
+    await page.waitForTimeout(200);
+    assert.equal(count(), 2);
+  });
+
+  test('a failed refresh is a caption, and the data stay', async (t) => {
+    const { mock, page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    await page.getByText('nie udało się odświeżyć').waitFor();
+    assert.ok(await page.locator('.file').count() > 3000);
+    mock.failRefresh = false;
+    await page.getByText('odśwież', { exact: true }).click();
+    await refreshed(page);
+  });
+
+  test('errors are shown in the header and go away', async (t) => {
+    const { mock, page, problems } = await shared.open(t);
+    const shas = shasOf(mock, 'landscape');
+    await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
+    mock.fail('/files/', 500, 'internal');
+    await versions(page).nth(2).click();
+    await title(page).getByText('błąd serwera').waitFor();
+    assert.equal(await page.locator('.file').count(), 0);
+    mock.fail('/files/');
+    await versions(page).nth(2).click();
+    await waitForFiles(page, subjectOf(mock, 'landscape', shas[2]));
+
+    await page.route('**/files/**', (route) => route.abort());
+    await versions(page).nth(3).click();
+    await title(page).getByText('brak połączenia z serwerem').waitFor();
+    assert.deepEqual(problems, []);
+  });
+
+  test('an address with a missing version, and changing the address by hand', async (t) => {
+    const { mock, page } = await shared.open(t, { address: `#repo=garden&v=${'0'.repeat(40)}` });
+    const shas = shasOf(mock, 'garden');
+    await page.getByText('wybranej wersji już nie ma').waitFor();
+    assert.deepEqual(await selectedShas(page), [shas[0]]);
+    await page.evaluate((sha) => { location.hash = `#repo=garden&v=latest,${sha}`; }, shas[3]);
+    await waitForFiles(page, '→');
+    assert.deepEqual(await selectedShas(page), [shas[0], shas[3]]);
+    await page.evaluate(() => { location.hash = '#repo=landscape'; });
+    await waitForFiles(page, subjectOf(mock, 'landscape', mock.repos.get('landscape').head));
+  });
+
+  test('comparing versions with the same files', async (t) => {
+    const { page } = await shared.open(t, {
+      address: '#repo=garden', prepare: (server) => server.repos.get('garden').commit('Nothing', {}),
+    });
+    await waitForFiles(page, 'Nothing');
+    await versions(page).nth(1).locator('.check').click();
+    await page.getByText('te wersje mają takie same pliki').waitFor();
+    await page.getByText('wszystkie', { exact: true }).click();
+    assert.ok(await page.locator('.file').count() > 0);
+  });
+
+  test('nothing pops up: no titles, selects, dialogs or colour inputs', async (t) => {
+    const { page } = await shared.open(t);
+    await waitForFiles(page, /./);
+    await page.getByText('kolory', { exact: true }).click();
+    await page.locator('.swatch').first().click();
+    assert.equal(await page.locator('body [title], select, dialog, [popover], input[type=color], body [style*=url]').count(), 0);
+    const positioned = await page.evaluate(() => [...document.querySelectorAll('body *')]
+      .filter((element) => getComputedStyle(element).position === 'fixed' || getComputedStyle(element).animationName !== 'none').length);
+    assert.equal(positioned, 0);
+  });
+});
