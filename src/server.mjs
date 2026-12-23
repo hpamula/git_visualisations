@@ -96,9 +96,6 @@ async function readStatic(publicDir, pathname) {
 
 const json = (value) => ({ status: 200, body: JSON.stringify(value) });
 
-/** Control characters from git or a remote must not reach the terminal. */
-const printable = (text) => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\/\/[^/@\s]+@/g, '//');
-
 /**
  * @param {{repos: {id, name, repository}[], password: string, publicDir: string,
  *   log?: (line: string) => void, now?: () => number}} options
@@ -121,12 +118,13 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     try {
       return json(await repository.refresh());
     } catch (error) {
-      log(printable(error.message));
+      if (!error.network) throw error;
+      log(error.message);
       throw new HttpError(502, 'fetch_failed', 'Could not fetch from the remote');
     }
   }
 
-  async function api(req, pathname) {
+  async function api(req, pathname, signal) {
     const route = `${req.method} ${pathname}`;
     if (route === 'POST /api/login') return login(req);
     if (!auth.hasSession(req.headers.cookie)) throw new HttpError(401, 'unauthorized', 'Log in first');
@@ -143,10 +141,10 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
       case 'GET versions 0':
         return json(await repository.versions());
       case 'GET files 1':
-        result = await repository.files(shas[0]);
+        result = await repository.files(shas[0], signal);
         break;
       case 'GET compare 2':
-        result = await repository.compare(shas[0], shas[1]);
+        result = await repository.compare(shas[0], shas[1], signal);
         break;
       default:
         throw notFound('No such endpoint');
@@ -155,22 +153,24 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     return json(result);
   }
 
-  async function respond(req) {
+  async function respond(req, signal) {
     const pathname = req.url.split('?')[0];
     const isApi = pathname === '/api' || pathname.startsWith('/api/');
     checkOrigin(req, isApi);
-    if (isApi) return api(req, pathname);
+    if (isApi) return api(req, pathname, signal);
     if (req.method !== 'GET' && req.method !== 'HEAD') throw badRequest('Method not supported');
     return readStatic(publicDir, pathname);
   }
 
   return createHttpServer(async (req, res) => {
+    const closed = new AbortController();
+    res.on('close', () => closed.abort());
     let reply;
     try {
-      reply = await respond(req);
+      reply = await respond(req, closed.signal);
     } catch (error) {
       const known = error instanceof HttpError;
-      if (!known) log(printable(error.stack ?? String(error)));
+      if (!known) log(error.stack ?? String(error));
       const { status, code, message, headers } = known ? error : new HttpError(500, 'internal', 'Internal error');
       reply = { status, body: JSON.stringify({ error: { code, message } }), headers };
     }

@@ -82,13 +82,11 @@ export function describeHistory(commits, refs, head) {
   const tips = branchTips(refs, bySha);
   const main = defaultTip(refs, head, tips, commits, bySha);
 
-  const branchesAt = new Map();
-  for (const { name, sha } of tips) branchesAt.set(sha, [...(branchesAt.get(sha) ?? []), name]);
-  const tagsAt = new Map();
-  for (const ref of refs) {
-    if (!ref.name.startsWith(TAGS) || !bySha.has(ref.commit)) continue;
-    tagsAt.set(ref.commit, [...(tagsAt.get(ref.commit) ?? []), ref.name.slice(TAGS.length)]);
-  }
+  const tags = refs.filter((ref) => ref.name.startsWith(TAGS) && bySha.has(ref.commit))
+    .map((ref) => ({ name: ref.name.slice(TAGS.length), sha: ref.commit }));
+  const branchesAt = Map.groupBy(tips, (tip) => tip.sha);
+  const tagsAt = Map.groupBy(tags, (tag) => tag.sha);
+  const namesAt = (groups, sha) => (groups.get(sha) ?? []).map(({ name }) => name);
 
   // Each commit outside the default branch gets one branch. Oldest tips go first, so
   // that a branch started from another one is credited only with its own commits.
@@ -110,8 +108,8 @@ export function describeHistory(commits, refs, head) {
       time,
       author,
       subject,
-      tags: tagsAt.get(sha) ?? [],
-      branches: branchesAt.get(sha) ?? [],
+      tags: namesAt(tagsAt, sha),
+      branches: namesAt(branchesAt, sha),
       branch: owner.get(sha) ?? null,
     })),
   };

@@ -1,6 +1,7 @@
 // The only place that starts git. No shell, no user text in arguments: callers
 // pass fixed options and object ids they obtained from git itself.
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 
 const GLOBAL_ARGS = [
   '--literal-pathspecs',
@@ -23,11 +24,13 @@ const KILL_GRACE_MS = 3000;
 const LINGER_MS = 1000;
 const running = new Set();
 
+/** Git repeats text from the remote: no control characters may reach a terminal, no credentials a log. */
+const printable = (text) => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\/\/[^/\s]*@/g, '//').trim();
+
 export class GitError extends Error {
-  constructor(command, { exitCode = null, stderr = '', timedOut = false } = {}) {
-    super(`git ${command} ${timedOut ? 'timed out' : `failed (exit ${exitCode})`}: ${stderr.trim()}`);
-    this.exitCode = exitCode;
-    this.timedOut = timedOut;
+  constructor(command, { exitCode, stderr, timedOut, network }) {
+    super(`git ${command} ${timedOut ? 'timed out' : `failed (exit ${exitCode})`}: ${printable(stderr)}`);
+    Object.assign(this, { exitCode, timedOut, network });
   }
 }
 
@@ -90,13 +93,15 @@ export function git(location, args, { input = '', network = false, timeoutMs = 0
       running.delete(child);
     };
     running.add(child);
+    child.on('error', (error) => {
+      finish();
+      const noGit = error.code === 'ENOENT' && existsSync(location.cwd);
+      reject(noGit ? new Error('git was not found; install it or add it to PATH') : error);
+    });
+    if (!child.stdout) return; // out of file descriptors; the error event follows
     child.stdout.on('data', (chunk) => stdout.push(chunk));
     child.stderr.on('data', (chunk) => stderr.push(chunk));
     child.stdin.on('error', () => {}); // git may exit without reading its input
-    child.on('error', (error) => {
-      finish();
-      reject(error);
-    });
     if (network) {
       // A shared ssh connection may outlive git and keep the pipes open.
       child.on('exit', () => timers.push(setTimeout(() => {
@@ -108,7 +113,7 @@ export function git(location, args, { input = '', network = false, timeoutMs = 0
       if (timedOut) signalGroup(child, 'SIGKILL'); // helpers that outlived git
       finish();
       if (exitCode === 0 && !timedOut) resolve(Buffer.concat(stdout));
-      else reject(new GitError(command, { exitCode, stderr: Buffer.concat(stderr).toString(), timedOut }));
+      else reject(new GitError(command, { exitCode, stderr: Buffer.concat(stderr).toString(), timedOut, network }));
     });
     child.stdin.end(input);
   });

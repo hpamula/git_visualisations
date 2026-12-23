@@ -47,9 +47,11 @@ sizes are fetched when a version is opened, all in one request:
 git clone --filter=blob:none --no-checkout <url>
 ```
 
+Clones without directory listings (`--filter=tree:0`) are not supported.
+
 Refreshing fetches from the remote called `origin`. It updates remote-tracking branches
-and tags (a tag moved on the remote moves in the clone too), never local branches or the
-working tree.
+and tags, never local branches or the working tree. A tag moved on the remote moves in the
+clone too; a tag deleted there stays in the clone.
 
 ## Use it from another computer
 

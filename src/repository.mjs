@@ -1,13 +1,15 @@
 // One git clone, read-only apart from fetching: remote-tracking branches, tags and
 // missing objects. The working tree and local branches are never touched.
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { git, gitOrNull, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
 import { compareTrees, parseTree, sortByPath } from './tree.mjs';
 
-const FETCH_TIMEOUT_MS = 120_000;
-const RETRY_AFTER_TIMEOUT_MS = 30_000;
+const FETCH_TIMEOUT_MS = 300_000;
+const SIZE_WAIT_MS = 30_000;
+// Gives up on a silent HTTP connection long before the limit for a slow one.
+const HTTP_STALL = ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30'];
 const SHA = /^[0-9a-f]{40}$/;
 const ORIGIN_HEAD = 'refs/remotes/origin/HEAD';
 const REF_FORMAT = ['refname', 'objectname', 'objecttype', '*objectname', '*objecttype', 'symref']
@@ -19,32 +21,36 @@ const lines = (buffer) => buffer.toString('utf8').split('\n').filter(Boolean);
 /** Opens a work tree, a linked work tree or a bare repository. */
 export async function openRepository(path, options) {
   const cwd = resolve(path);
-  const gitDir = [join(cwd, '.git'), cwd].find((candidate) => existsSync(candidate));
-  if (!gitDir) throw new Error(`No such directory: ${cwd}`);
-  let format;
+  if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`No such directory: ${cwd}`);
+  const gitDir = existsSync(join(cwd, '.git')) ? join(cwd, '.git') : cwd;
+  const location = { gitDir, cwd };
   try {
-    format = (await git({ gitDir, cwd }, ['rev-parse', '--show-object-format'])).toString().trim();
+    const format = (await git(location, ['rev-parse', '--show-object-format'])).toString().trim();
+    if (format !== 'sha1') throw new Error(`unsupported object format ${format}`);
+    const filter = await gitOrNull(location, ['config', '--get', 'remote.origin.partialclonefilter']);
+    if (filter?.includes('tree:')) throw new Error('clones without trees are not supported, use --filter=blob:none');
   } catch (error) {
-    throw new Error(`Not a git repository: ${cwd}`, { cause: error });
+    throw new Error(`Cannot open ${cwd}: ${error.message}`, { cause: error });
   }
-  if (format !== 'sha1') throw new Error(`Unsupported object format ${format}: ${cwd}`);
-  return new Repository({ gitDir, cwd }, options);
+  return new Repository(location, options);
 }
 
 class Repository {
   #location;
   #fetchTimeoutMs;
+  #sizeWaitMs;
   #log;
   #history = { fingerprint: null };
   #sizes = new Map(); // blob id -> bytes
   #queue = Promise.resolve(); // everything that talks to the remote, one at a time
+  #reads = new Set(); // file lists being prepared
   #refreshing = null;
   #refreshedAt = null;
-  #retryAt = 0;
 
-  constructor(location, { fetchTimeoutMs = FETCH_TIMEOUT_MS, log = () => {} } = {}) {
+  constructor(location, { fetchTimeoutMs = FETCH_TIMEOUT_MS, sizeWaitMs = SIZE_WAIT_MS, log = () => {} } = {}) {
     this.#location = location;
     this.#fetchTimeoutMs = fetchTimeoutMs;
+    this.#sizeWaitMs = sizeWaitMs;
     this.#log = log;
   }
 
@@ -53,28 +59,46 @@ class Repository {
     return { defaultSha, defaultBranch, refreshedAt: this.#refreshedAt, versions };
   }
 
-  /** Files of a version, or null when no branch or tag leads to it. */
-  async files(sha) {
-    if (!(await this.#isKnown([sha]))) return null;
-    const tree = await this.#tree(sha);
-    await this.#loadSizes([sha], tree);
-    return { sha, files: sortByPath(tree).map((file) => ({ path: file.path, size: this.#sizeOf(file) })) };
+  /**
+   * Files of a version, or null when no branch or tag leads to it.
+   * `signal` tells that nobody waits for the answer any more.
+   */
+  files(sha, signal) {
+    return this.#read(async () => {
+      if (!(await this.#isKnown([sha]))) return null;
+      const tree = await this.#tree(sha);
+      await this.#loadSizes([sha], tree, signal);
+      return { sha, files: sortByPath(tree).map((file) => ({ path: file.path, size: this.#sizeOf(file) })) };
+    });
   }
 
   /** Every file of both versions with its status, or null when either is unknown. */
-  async compare(from, to) {
-    if (!(await this.#isKnown([from, to]))) return null;
-    const [fromTree, toTree] = await Promise.all([this.#tree(from), this.#tree(to)]);
-    await this.#loadSizes([from, to], [...fromTree, ...toTree]);
-    return { from, to, files: compareTrees(fromTree, toTree, (file) => this.#sizeOf(file)) };
+  compare(from, to, signal) {
+    return this.#read(async () => {
+      if (!(await this.#isKnown([from, to]))) return null;
+      const [fromTree, toTree] = await Promise.all([this.#tree(from), this.#tree(to)]);
+      await this.#loadSizes([from, to], [...fromTree, ...toTree], signal);
+      return { from, to, files: compareTrees(fromTree, toTree, (file) => this.#sizeOf(file)) };
+    });
   }
 
-  /** Fetches from origin. A call made while another one is under way shares its result. */
+  /**
+   * Fetches from origin. A call made while another one is under way shares its result.
+   * File lists already asked for go first, so that they need not wait for the refresh.
+   */
   refresh() {
-    this.#refreshing ??= this.#enqueue(() => this.#fetchRefs()).finally(() => {
-      this.#refreshing = null;
-    });
+    this.#refreshing ??= Promise.allSettled(this.#reads)
+      .then(() => this.#enqueue(() => this.#fetchRefs()))
+      .finally(() => {
+        this.#refreshing = null;
+      });
     return this.#refreshing;
+  }
+
+  #read(task) {
+    const result = task().finally(() => this.#reads.delete(result));
+    this.#reads.add(result);
+    return result;
   }
 
   #git(args, options) {
@@ -88,12 +112,14 @@ class Repository {
   }
 
   async #network(args, input) {
+    const packs = (await this.#git(['rev-parse', '--path-format=absolute', '--git-path', 'objects/pack'])).toString().trim();
+    const unfinished = () => (existsSync(packs) ? readdirSync(packs).filter((name) => name.startsWith('tmp_')) : []);
+    const before = new Set(unfinished());
     try {
-      const output = await this.#git(args, { input, network: true, timeoutMs: this.#fetchTimeoutMs });
-      this.#retryAt = 0;
-      return output;
+      return await this.#git([...HTTP_STALL, ...args], { input, network: true, timeoutMs: this.#fetchTimeoutMs });
     } catch (error) {
-      if (error.timedOut) this.#retryAt = Date.now() + RETRY_AFTER_TIMEOUT_MS;
+      // A stopped git leaves its half-received pack behind.
+      if (error.timedOut) unfinished().filter((name) => !before.has(name)).forEach((name) => rmSync(join(packs, name), { force: true }));
       throw error;
     }
   }
@@ -176,13 +202,21 @@ class Repository {
 
   /**
    * Fills #sizes for the files of the given versions. In a partial clone the missing
-   * blobs are fetched first, all in one request. What cannot be fetched stays unknown.
+   * blobs are fetched first, all in one request. What cannot be fetched stays unknown,
+   * and so does what takes too long; that fetch goes on, for the next time.
    */
-  async #loadSizes(shas, files) {
+  async #loadSizes(shas, files, signal) {
     const wanted = new Set(files.filter((file) => file.isBlob && !this.#sizes.has(file.oid)).map((file) => file.oid));
     if (!wanted.size) return;
     let missing = await this.#missingBlobs(shas, wanted);
-    if (missing.length) missing = await this.#enqueue(() => this.#fetchBlobs(shas, wanted));
+    if (missing.length) {
+      const fetched = this.#enqueue(() => (signal?.aborted ? missing : this.#fetchBlobs(shas, wanted)));
+      let timer;
+      const tooLong = new Promise((resolve) => {
+        timer = setTimeout(resolve, this.#sizeWaitMs, missing);
+      });
+      missing = await Promise.race([fetched, tooLong]).finally(() => clearTimeout(timer));
+    }
     // Asking for the size of a missing blob is an error, so those are left out.
     for (const oid of missing) wanted.delete(oid);
     if (!wanted.size) return;
@@ -204,7 +238,7 @@ class Repository {
   /** Returns the blobs that are still missing afterwards. */
   async #fetchBlobs(shas, wanted) {
     const missing = await this.#missingBlobs(shas, wanted); // an earlier request may have brought them
-    if (!missing.length || Date.now() < this.#retryAt || !(await this.#isPartialClone())) return missing;
+    if (!missing.length || !(await this.#isPartialClone())) return missing;
     try {
       await this.#network(
         ['-c', 'fetch.negotiationAlgorithm=noop', 'fetch', 'origin', '--no-tags', '--no-write-fetch-head',
@@ -226,14 +260,15 @@ class Repository {
   // --- refresh
 
   async #fetchRefs() {
+    const before = JSON.stringify(await this.#readRefs());
     if (!(await gitOrNull(this.#location, ['config', '--get', 'remote.origin.url']))) {
       this.#refreshedAt = new Date().toISOString();
       return { changed: false, refreshedAt: this.#refreshedAt };
     }
-    const before = JSON.stringify(await this.#readRefs());
-    // --force lets a tag moved on the remote move here as well.
+    // --force lets a tag moved on the remote move here as well. The configured refspecs
+    // would apply next to those given here, were it not for the empty --refmap.
     await this.#network(['fetch', '--prune', '--tags', '--force', '--no-write-fetch-head',
-      '--recurse-submodules=no', ...(await this.#fetchSource())]);
+      '--recurse-submodules=no', '--refmap=', '--', 'origin', ...(await this.#fetchRefspecs())]);
     let refs = await this.#readRefs();
     if (!refs.some((ref) => ref.name === ORIGIN_HEAD)) {
       // Missing, or left pointing at a branch that is gone.
@@ -244,15 +279,12 @@ class Repository {
     return { changed: JSON.stringify(refs) !== before, refreshedAt: this.#refreshedAt };
   }
 
-  /**
-   * The remote alone (its configured refspecs apply), unless those would write outside refs/remotes/.
-   * They would still apply next to refspecs given here, hence the empty --refmap.
-   */
-  async #fetchSource() {
-    const configured = await gitOrNull(this.#location, ['config', '--get-all', 'remote.origin.fetch']);
-    const refspecs = configured ? lines(configured) : [];
-    const safe = refspecs.length > 0
-      && refspecs.every((refspec) => refspec.startsWith('^') || refspec.split(':')[1]?.startsWith('refs/remotes/'));
-    return safe ? ['origin'] : ['--refmap=', 'origin', '+refs/heads/*:refs/remotes/origin/*'];
+  /** The configured refspecs, without those that would write outside refs/remotes/. */
+  async #fetchRefspecs() {
+    const output = await gitOrNull(this.#location, ['config', '--get-all', 'remote.origin.fetch']);
+    const configured = output ? lines(output) : [];
+    const safe = configured.filter((refspec) => refspec.split(':')[1]?.startsWith('refs/remotes/'));
+    if (!safe.length) return ['+refs/heads/*:refs/remotes/origin/*'];
+    return [...safe, ...configured.filter((refspec) => refspec.startsWith('^'))];
   }
 }
