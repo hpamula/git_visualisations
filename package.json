@@ -13,5 +13,5 @@
     "test:server": "node --test \"test/server/**/*.test.mjs\"",
     "test:gui": "node --test \"test/gui/**/*.test.mjs\""
   },
-  "devDependencies": { "playwright": "1.66.1" }
+  "devDependencies": { "playwright": "1.61.0" }
 }
