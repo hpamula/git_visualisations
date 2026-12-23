@@ -1,0 +1,274 @@
+// State and behaviour: which repository and versions are shown, when data is loaded and refreshed.
+/* global theme */
+import { api } from './api.mjs';
+import { createColors } from './colors.mjs';
+import { button, choice, el, visible } from './dom.mjs';
+import { createView } from './files.mjs';
+import { strings } from './strings.mjs';
+import { createVersionList, pick } from './versions.mjs';
+
+const REFRESH_INTERVAL = 30_000; // ms, for refreshing without being asked
+const LATEST = 'latest'; // stands in the address for the tip of the default branch
+
+const state = {
+  repos: [],
+  repo: null,
+  versions: [],
+  latest: null, // sha
+  selected: [], // one or two shas (LATEST until the list arrives), in the order of picking
+  refreshedAt: null,
+  notice: '',
+};
+
+// ---- Panel
+
+const repoBox = el('div', { class: 'repos', role: 'group', 'aria-label': strings.repos });
+const refreshButton = button(strings.refresh, () => refresh({ asked: true }));
+const refreshStatus = el('span', { role: 'status' });
+const refreshRow = el('div', { class: 'refresh', hidden: '' }, refreshButton, refreshStatus);
+const versionList = createVersionList((sha, join) => select(pick(state.selected, sha, join)));
+const themes = choice(strings.theme, theme.names.map((name) => [name, strings.themes[name]]), theme.choose);
+const colors = createColors();
+theme.onChange(() => themes.set(theme.current()));
+themes.set(theme.current());
+
+document.getElementById('panel').append(
+  repoBox, refreshRow, versionList.element, colors.body,
+  el('div', { class: 'settings' }, themes.element, colors.toggle));
+
+const view = createView(document.getElementById('view'));
+
+// ---- Requests: a newer one of the same kind cancels the older, so a late answer never wins
+
+const running = {};
+
+function cancel(...kinds) {
+  for (const kind of kinds) running[kind]?.abort();
+}
+
+function newest(kind, request) {
+  cancel(kind);
+  running[kind] = new AbortController();
+  return request(running[kind].signal);
+}
+
+function onError(error, show) {
+  if (error.name === 'AbortError') return;
+  if (error.status === 401) askForPassword();
+  else if (strings.errors[error.code]) show(strings.errors[error.code]);
+  else throw error;
+}
+
+// ---- Address: #repo=<id>&v=<sha or latest>,<sha or latest>
+
+function readAddress() {
+  const parameters = new URLSearchParams(location.hash.slice(1));
+  const selected = (parameters.get('v') ?? '').split(',')
+    .filter((sha) => sha === LATEST || /^[0-9a-f]{40}$/.test(sha));
+  return {
+    repo: state.repos.find((repo) => repo.id === parameters.get('repo')) ?? state.repos[0],
+    selected: selected.length ? [...new Set(selected)].slice(0, 2) : [LATEST],
+  };
+}
+
+function writeAddress(method) {
+  const names = state.selected.map((sha) => (sha === state.latest ? LATEST : sha));
+  let hash = `#repo=${encodeURIComponent(state.repo.id)}`;
+  if (names.length && names.join() !== LATEST) hash += `&v=${names.join()}`;
+  if (hash !== location.hash) history[method](null, '', hash);
+}
+
+// ---- Repositories and versions
+
+function showRepos() {
+  repoBox.replaceChildren(...state.repos.map((repo) => button(visible(repo.name), () => {
+    if (repo !== state.repo) openRepo(repo, [LATEST], 'pushState');
+  }, { 'aria-pressed': String(repo === state.repo) })));
+}
+
+function markRepo() {
+  state.repos.forEach((repo, index) => {
+    repoBox.children[index].setAttribute('aria-pressed', String(repo === state.repo));
+  });
+}
+
+async function openRepo(repo, selected, method = 'replaceState') {
+  cancel('versions', 'files');
+  Object.assign(state, { repo, versions: [], latest: null, selected, refreshedAt: null, notice: '' });
+  document.title = `${visible(repo.name)} · git-visualisations`;
+  markRepo();
+  versionList.setVersions([]);
+  showRefreshStatus();
+  shownKey = null;
+  view.showMessage(strings.loading);
+  try {
+    applyVersions(await newest('versions', (signal) => api.versions(repo.id, signal)), { method, reveal: true });
+  } catch (error) {
+    onError(error, view.showMessage);
+    return;
+  }
+  refresh();
+}
+
+function applyVersions(data, { method = 'replaceState', reveal = false } = {}) {
+  const known = new Set(data.versions.map((version) => version.sha));
+  const latest = known.has(data.defaultSha) ? data.defaultSha : data.versions[0]?.sha ?? null;
+
+  // Whoever is looking at the newest version moves on to the new newest one.
+  const following = state.selected.length === 1 && state.selected[0] === state.latest;
+  const wanted = following ? [LATEST] : state.selected;
+  const present = [...new Set(wanted.map((sha) => (sha === LATEST ? latest : sha)))].filter((sha) => known.has(sha));
+  if (wanted.some((sha) => sha !== LATEST && !known.has(sha))) state.notice = strings.versionGone;
+
+  state.versions = data.versions;
+  state.latest = latest;
+  state.selected = present.length || !latest ? present : [latest];
+  state.refreshedAt = data.refreshedAt;
+
+  versionList.setVersions(state.versions);
+  versionList.setSelected(state.selected, { reveal });
+  showRefreshStatus();
+  writeAddress(method);
+  showFiles();
+}
+
+function select(selected, method = 'pushState') {
+  state.selected = selected;
+  state.notice = '';
+  versionList.setSelected(selected);
+  writeAddress(method);
+  showFiles();
+}
+
+// ---- Refreshing
+
+const refreshStarted = new Map(); // repo id -> time
+const refreshing = new Set(); // repo ids
+const refreshFailed = new Set(); // repo ids
+
+function showRefreshStatus() {
+  const { id } = state.repo;
+  refreshRow.hidden = false;
+  const known = state.refreshedAt === null ? strings.neverRefreshed : strings.refreshedAt(new Date(state.refreshedAt));
+  refreshStatus.textContent = refreshing.has(id) ? strings.refreshing
+    : refreshFailed.has(id) ? `${strings.refreshFailed}, ${known}`
+      : state.versions.length || state.refreshedAt ? known : '';
+}
+
+async function refresh({ asked = false } = {}) {
+  const { repo } = state;
+  if (!repo || refreshing.has(repo.id)) return;
+  if (!asked && Date.now() - (refreshStarted.get(repo.id) ?? -Infinity) < REFRESH_INTERVAL) return;
+
+  refreshStarted.set(repo.id, Date.now());
+  refreshing.add(repo.id);
+  showRefreshStatus();
+  let failure = null;
+  try {
+    await api.refresh(repo.id);
+  } catch (error) {
+    failure = error;
+  }
+  refreshing.delete(repo.id);
+  if (failure) refreshFailed.add(repo.id);
+  else refreshFailed.delete(repo.id);
+  if (state.repo !== repo) return;
+
+  showRefreshStatus();
+  if (failure) {
+    onError(failure, () => {});
+    return;
+  }
+  try {
+    applyVersions(await newest('versions', (signal) => api.versions(repo.id, signal)));
+  } catch (error) {
+    onError(error, (text) => { refreshStatus.textContent = text; });
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refresh();
+});
+
+// ---- Files of the selected versions
+
+let shownKey = null; // what is on the screen or on its way; null after an error
+
+async function showFiles() {
+  const { repo, notice } = state;
+  // The list goes from the newest, with every child before its parents.
+  const [newer, older] = state.versions.filter((version) => state.selected.includes(version.sha));
+  if (!newer) {
+    cancel('files');
+    view.showMessage(strings.noVersions);
+    return;
+  }
+
+  const key = [repo.id, newer.sha, older?.sha].join();
+  if (key === shownKey) return;
+  shownKey = key;
+  view.showLoading();
+  try {
+    const { files } = await newest('files', (signal) => (older
+      ? api.compare(repo.id, older.sha, newer.sha, signal)
+      : api.files(repo.id, newer.sha, signal)));
+    if (older) view.showComparison(repo.id, older, newer, files, notice);
+    else view.showVersion(repo.id, newer, files, notice);
+    // Sizes may be missing only because the server was offline: ask again after the next refresh.
+    const incomplete = files.some((file) => (older
+      ? (file.status !== 'added' && file.fromSize === null) || (file.status !== 'removed' && file.toSize === null)
+      : file.size === null));
+    if (incomplete) shownKey = null;
+  } catch (error) {
+    if (error.name !== 'AbortError') shownKey = null;
+    onError(error, view.showMessage);
+  }
+}
+
+// ---- Start and password
+
+function askForPassword() {
+  cancel('versions', 'files');
+  state.repo = null;
+  repoBox.replaceChildren();
+  refreshRow.hidden = true;
+  versionList.setVersions([]);
+  view.showLogin(async (password) => {
+    try {
+      await api.login(password);
+    } catch (error) {
+      return strings.errors[error.code] ?? strings.errors.internal;
+    }
+    await start();
+    return null;
+  });
+}
+
+async function start() {
+  try {
+    state.repos = (await api.repos()).repos;
+  } catch (error) {
+    onError(error, view.showMessage);
+    return;
+  }
+  showRepos();
+  if (!state.repos.length) {
+    view.showMessage(strings.noRepos);
+    return;
+  }
+  const { repo, selected } = readAddress();
+  await openRepo(repo, selected);
+}
+
+addEventListener('hashchange', () => {
+  if (!state.repo) return;
+  const { repo, selected } = readAddress();
+  if (repo !== state.repo || !state.latest) openRepo(repo, selected);
+  else {
+    state.selected = selected;
+    state.notice = '';
+    applyVersions({ versions: state.versions, defaultSha: state.latest, refreshedAt: state.refreshedAt });
+  }
+});
+
+start();
