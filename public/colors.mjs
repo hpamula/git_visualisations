@@ -1,6 +1,7 @@
 // The colour settings: a swatch and a hex field per colour and theme, three sliders under a clicked swatch.
 /* global theme */
-import { button, el } from './dom.mjs';
+import { button, el, visible } from './dom.mjs';
+import { EXTENSION_COLORS } from './extensions.mjs';
 import { strings } from './strings.mjs';
 
 export function hexToHsl(hex) {
@@ -59,11 +60,20 @@ function createSliders(name, role, label, onInput) {
 export function createColors() {
   const fields = new Map(); // variable -> { name, role, input }
   let open = null; // { swatch, key, sliders }
+  let extensions = [];
 
   function close() {
     open?.swatch.setAttribute('aria-expanded', 'false');
     open?.sliders.element.remove();
     open = null;
+  }
+
+  // The accent is also the colour of the first extension; the others are named after theirs.
+  function nameOf(role) {
+    const extension = extensions[EXTENSION_COLORS.indexOf(role)];
+    if (extension === undefined) return strings.colorNames[role];
+    const text = visible(strings.extension(extension));
+    return role === 'accent' ? `${strings.colorNames.accent}, ${text}` : text;
   }
 
   function markValid(input, valid) {
@@ -73,7 +83,7 @@ export function createColors() {
   function cells(role, row) {
     return theme.names.toReversed().flatMap((name) => {
       const key = theme.variable(name, role);
-      const label = strings.colorOf(strings.colorNames[role], strings.themes[name]);
+      const label = strings.colorOf(nameOf(role), strings.themes[name]);
 
       const input = el('input', {
         type: 'text', class: 'mono', spellcheck: 'false', autocomplete: 'off', 'aria-label': label,
@@ -113,16 +123,23 @@ export function createColors() {
     }
   }
 
-  const rows = theme.roles.map((role) => {
-    const row = el('div', { class: 'color' }, el('span', {}, strings.colorNames[role]));
-    row.append(...cells(role, row));
-    return row;
-  });
+  const rows = el('div');
+  function setExtensions(list) {
+    close();
+    extensions = list;
+    rows.replaceChildren(...theme.roles.map((role) => {
+      const row = el('div', { class: 'color' }, el('span', {}, nameOf(role)));
+      row.append(...cells(role, row));
+      return row;
+    }));
+    showValues();
+  }
+  setExtensions([]);
 
   const body = el('div', { class: 'colors', id: 'colors', hidden: '' },
     el('div', { class: 'color heading' }, el('span'),
       ...theme.names.toReversed().map((name) => el('span', {}, strings.themes[name]))),
-    ...rows,
+    rows,
     button(strings.resetColors, () => {
       close();
       theme.reset();
@@ -136,5 +153,5 @@ export function createColors() {
     toggle.setAttribute('aria-expanded', String(!body.hidden));
   }, { 'aria-expanded': 'false', 'aria-controls': 'colors' });
 
-  return { toggle, body };
+  return { toggle, body, setExtensions };
 }

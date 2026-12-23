@@ -3,7 +3,11 @@
   --dark-bg: #000000;
   --dark-fg: #e8e8e8;
   --dark-muted: #7d7d7d;
-  --dark-accent: #4da3ff;
+  --dark-accent: #4da3ff; /* also the most popular extension */
+  --dark-ext2: #dccb14;
+  --dark-ext3: #d54e03;
+  --dark-ext4: #b73ed7;
+  --dark-ext5: #d3bbff;
   --dark-added: #3fb950;
   --dark-removed: #ff6b6b;
 
@@ -11,6 +15,10 @@
   --light-fg: #1a1a1a;
   --light-muted: #707070;
   --light-accent: #0b62c4;
+  --light-ext2: #819500;
+  --light-ext3: #832d00;
+  --light-ext4: #741e83;
+  --light-ext5: #957dda;
   --light-added: #1a7f37;
   --light-removed: #cf222e;
 }
@@ -21,6 +29,10 @@
   --fg: var(--light-fg);
   --muted: var(--light-muted);
   --accent: var(--light-accent);
+  --ext2: var(--light-ext2);
+  --ext3: var(--light-ext3);
+  --ext4: var(--light-ext4);
+  --ext5: var(--light-ext5);
   --added: var(--light-added);
   --removed: var(--light-removed);
   color-scheme: light;
@@ -31,6 +43,10 @@
   --fg: var(--dark-fg);
   --muted: var(--dark-muted);
   --accent: var(--dark-accent);
+  --ext2: var(--dark-ext2);
+  --ext3: var(--dark-ext3);
+  --ext4: var(--dark-ext4);
+  --ext5: var(--dark-ext5);
   --added: var(--dark-added);
   --removed: var(--dark-removed);
   color-scheme: dark;
@@ -365,12 +381,15 @@ header {
 
 .title {
   display: flex;
+  flex-wrap: wrap;
   align-items: start;
-  gap: 12px;
+  gap: 0 12px;
 }
 
+/* In a narrow window the switches go to a line of their own. */
 .what {
   display: flex;
+  flex: 1 1 240px;
   gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -380,6 +399,7 @@ header {
 .pair {
   display: grid;
   grid-template-columns: minmax(58px, max-content) auto minmax(58px, max-content);
+  justify-content: start;
 }
 
 .what:empty,
@@ -439,37 +459,111 @@ header {
   color: var(--accent);
 }
 
+/* The colours of extensions: a sample and its name. */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-left: auto;
+  color: var(--fg);
+}
+
+.legend span {
+  overflow-wrap: anywhere;
+}
+
+.legend .part {
+  display: inline-block;
+  width: 12px;
+  height: 5px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+/* The file that is pointed at. The longest text of the list lies hidden in the same place, so that the
+   header is always high enough and never moves the bars. */
+.pointed {
+  display: grid;
+  min-height: 18px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.pointed > * {
+  grid-area: 1 / 1;
+}
+
+.longest {
+  visibility: hidden;
+}
+
+.pointed .size {
+  margin-left: 2ch;
+  color: var(--muted);
+}
+
 .files {
   flex: 1;
   min-height: 0;
   overflow: auto;
 }
 
+.files ul {
+  content-visibility: auto;
+  list-style: none;
+}
+
 /* The content is as wide as the view, which the bars are measured by; the padding makes room for
    names longer than that. */
-.files ul {
+.names ul {
   box-sizing: content-box;
   width: 100%;
   padding-right: max(0px, var(--longest) - 100%);
-  content-visibility: auto;
-  list-style: none;
 }
 
 .file {
   position: relative;
   display: flex;
+}
+
+.names .file {
   height: 20px;
   margin-bottom: 4px;
 }
 
-/* A bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would
+/* Bars alone. A row is a bar of 5 px and 1 px below it, and reacts to the pointer along its whole width. */
+.bars {
+  overflow-x: hidden;
+}
+
+.bars .file {
+  height: 6px;
+  padding-bottom: 1px;
+}
+
+/* In a comparison, a file that did not change. */
+.bars .same .part {
+  height: 2px;
+  margin-top: 2px;
+}
+
+/* The row that is pointed at. The line at its start shows also a file that has no bar. */
+.file[aria-selected='true']::before {
+  content: '';
+  flex: none;
+  width: 1px;
+  margin-right: -1px;
+  background-color: var(--fg);
+}
+
+/* Around a name, a bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would
    not let it be narrower than 2 px; under 2 px the hole disappears. */
 .part {
   position: relative;
   flex: none;
 }
 
-.part::before {
+.names .part::before {
   content: '';
   position: absolute;
   inset: 1px;
@@ -478,7 +572,7 @@ header {
 
 /* The right wall again, over the hole: rounded to whole pixels, a hole narrower than half a pixel would
    cover it. */
-.part::after {
+.names .part::after {
   content: '';
   position: absolute;
   inset: 0 0 0 max(0px, 100% - 1px);
@@ -487,6 +581,26 @@ header {
 .part.accent,
 .part.accent::after {
   background-color: var(--accent);
+}
+
+.part.ext2,
+.part.ext2::after {
+  background-color: var(--ext2);
+}
+
+.part.ext3,
+.part.ext3::after {
+  background-color: var(--ext3);
+}
+
+.part.ext4,
+.part.ext4::after {
+  background-color: var(--ext4);
+}
+
+.part.ext5,
+.part.ext5::after {
+  background-color: var(--ext5);
 }
 
 .part.added,
@@ -502,6 +616,10 @@ header {
 .part.muted,
 .part.muted::after {
   background-color: var(--muted);
+}
+
+.file[aria-selected='true'] .part {
+  background-color: var(--fg);
 }
 
 /* The background keeps the end of a short bar from crossing the letters; the upper and the lower wall
