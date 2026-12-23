@@ -19,6 +19,18 @@ to see it:
 node bin/git-visualisations.mjs --print-password
 ```
 
+## What you see
+
+The interface is in Polish; all its texts are in `public/strings.mjs`.
+
+- On the left every version (commit) of every branch and tag, newest first. Click one to
+  see its files; tick a second one to compare the two.
+- In the middle one row per file, with its full path, indented by its depth. The bar around
+  the name shows the size, on a base-2 logarithmic or a linear scale; the largest file
+  shown takes the full width.
+- In a comparison the bar has a common part and a part that was added or removed.
+- A light and a dark theme share one small palette, and every colour can be changed.
+
 ## Configure
 
 ```sh
@@ -77,8 +89,12 @@ Then open <http://localhost:4777/> on your computer.
 ## Test
 
 ```sh
-npm run test:server
+npm install
+npm test
 ```
+
+The interface is tested in Chromium; if Playwright does not find it, run
+`npx playwright install chromium` once. `npm run test:server` needs nothing but Node and git.
 
 The tests use made-up repositories from `test/support/make-repo.mjs`. It can also make
 one to look at:

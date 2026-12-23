@@ -38,7 +38,6 @@ async function main() {
   });
   console.log(`Listening on http://127.0.0.1:${server.address().port}/`);
   console.log(`The password is in ${file} (or run with --print-password)`);
-
 }
 
 main().catch((error) => {
