@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readPixels, setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
+import { pickOption, readPixels, setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
 
 const shared = setUp();
 
 const DEFAULTS = {
-  dark: ['#000000', '#e8e8e8', '#7d7d7d', '#4da3ff', '#3fb950', '#ff6b6b'],
-  light: ['#ffffff', '#1a1a1a', '#707070', '#0b62c4', '#1a7f37', '#cf222e'],
+  dark: ['#000000', '#e8e8e8', '#7d7d7d', '#4da3ff', '#dccb14', '#d54e03', '#b73ed7', '#d3bbff', '#3fb950', '#ff6b6b'],
+  light: ['#ffffff', '#1a1a1a', '#707070', '#0b62c4', '#819500', '#832d00', '#741e83', '#957dda', '#1a7f37', '#cf222e'],
 };
-const ROLES = ['bg', 'fg', 'muted', 'accent', 'added', 'removed'];
+const ROLES = ['bg', 'fg', 'muted', 'accent', 'ext2', 'ext3', 'ext4', 'ext5', 'added', 'removed'];
 // Unusual colours: whatever does not follow the palette shows up at once.
 const CUSTOM = {
-  dark: ['#102030', '#fff0a0', '#a07050', '#ff00ff', '#00ffcc', '#ff8800'],
-  light: ['#f0ffe0', '#301050', '#907060', '#008080', '#5050ff', '#aa0055'],
+  dark: ['#102030', '#fff0a0', '#a07050', '#ff00ff', '#123456', '#654321', '#ab00cd', '#00dcba', '#00ffcc', '#ff8800'],
+  light: ['#f0ffe0', '#301050', '#907060', '#008080', '#456789', '#987654', '#bada55', '#c0ffee', '#5050ff', '#aa0055'],
 };
 const storage = (theme) => ({
   theme,
@@ -39,7 +39,8 @@ together('palette', () => {
         const { page } = await shared.open(t, {
           theme, width: kind === 'default' ? WIDTHS[0] : WIDTHS[1], storage: kind === 'custom' ? storage(theme) : undefined,
         });
-        const [bg, , muted, accent, added, removed] = palette[theme];
+        const [bg, fg, muted, accent, ext2, ext3, ext4, ext5, added, removed] = palette[theme];
+        const extensions = [accent, ext2, ext3, ext4, ext5, muted];
         const check = async (state, expected, allowed) => {
           const colours = await coloursWithoutText(page);
           assert.deepEqual(colours.filter((colour) => !allowed.includes(colour)), [], state);
@@ -48,12 +49,18 @@ together('palette', () => {
 
         await waitForFiles(page, /./);
         await versions(page).nth(1).hover();
-        await check('one version', [bg, muted, accent], palette[theme]);
+        await check('one version', [bg, ...extensions], palette[theme]);
+        await page.locator('.file').nth(20).hover();
+        await check('a file pointed at', [bg, fg, ...extensions], palette[theme]);
+        await pickOption(page, 'nazwy');
+        await check('names', [bg, ...extensions], palette[theme]);
 
         await versions(page).nth(250).locator('.check').click();
         await waitForFiles(page, '→');
         await page.keyboard.press('ArrowDown'); // focus on a row
-        await check('comparison', [bg, muted, accent, added, removed], palette[theme]);
+        await check('comparison, names', [bg, ...extensions, added, removed], palette[theme]);
+        await pickOption(page, 'paski');
+        await check('comparison', [bg, ...extensions, added, removed], palette[theme]);
 
         // The settings also show the colours of the other theme, in their swatches.
         const both = [...palette.dark, ...palette.light];
@@ -81,7 +88,7 @@ together('palette', () => {
 
   for (const theme of THEMES) {
     test(`colours of texts: ${theme}`, async (t) => {
-      const { page } = await shared.open(t, { theme, address: '#repo=garden' });
+      const { page } = await shared.open(t, { theme, view: 'names', address: '#repo=garden' });
       await waitForFiles(page, 'Hostile');
       await versions(page).nth(3).locator('.check').click();
       await waitForFiles(page, '→');
@@ -113,7 +120,7 @@ together('palette', () => {
     await other.goto(`${mock.url}/#repo=garden`);
     await waitForFiles(other, 'Hostile');
     await page.getByText('kolory', { exact: true }).click();
-    await page.getByLabel('akcent, motyw ciemny').and(page.locator('input')).fill('#ff00ff');
+    await page.getByLabel('akcent, .txt, motyw ciemny').and(page.locator('input')).fill('#ff00ff');
     await other.waitForFunction(() => document.documentElement.style.getPropertyValue('--dark-accent') === '#ff00ff');
     await other.locator('.settings').getByText('jasny').click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
@@ -133,20 +140,20 @@ together('palette', () => {
     await page.getByText('kolory', { exact: true }).click();
     const [settings, list] = await page.evaluate(() => ['.colors', '.versions'].map((name) => document.querySelector(name).getBoundingClientRect().toJSON()));
     assert.ok(list.bottom <= settings.top && list.top === listTop, 'the settings push the list, not cover it');
-    assert.equal(await page.locator('.colors .swatch').count(), 12);
+    assert.equal(await page.locator('.colors .swatch').count(), 20);
 
-    await field('akcent, motyw ciemny').fill('#ff00ff');
+    await field('akcent, .txt, motyw ciemny').fill('#ff00ff');
     assert.equal(await root('--accent'), '#ff00ff');
     assert.equal(await page.locator('.part.accent').first().evaluate((bar) => getComputedStyle(bar).backgroundColor), 'rgb(255, 0, 255)');
-    await field('akcent, motyw jasny').fill('#00ff00');
+    await field('akcent, .txt, motyw jasny').fill('#00ff00');
     assert.equal(await root('--accent'), '#ff00ff', 'the other theme changes on its own');
 
-    await field('akcent, motyw ciemny').fill('#ff00f');
-    assert.equal(await field('akcent, motyw ciemny').getAttribute('aria-invalid'), 'true');
+    await field('akcent, .txt, motyw ciemny').fill('#ff00f');
+    assert.equal(await field('akcent, .txt, motyw ciemny').getAttribute('aria-invalid'), 'true');
     assert.equal(await root('--accent'), '#ff00ff', 'a wrong value changes nothing');
-    const border = () => field('akcent, motyw ciemny').evaluate((input) => getComputedStyle(input).borderTopColor);
+    const border = () => field('akcent, .txt, motyw ciemny').evaluate((input) => getComputedStyle(input).borderTopColor);
     assert.equal(await border(), 'rgb(255, 107, 107)', 'a wrong value is marked');
-    await field('akcent, motyw ciemny').fill('#ff00ff');
+    await field('akcent, .txt, motyw ciemny').fill('#ff00ff');
     assert.equal(await border(), 'rgb(125, 125, 125)');
 
     await swatch('dodane, motyw ciemny').click();
@@ -176,7 +183,23 @@ together('palette', () => {
     await page.getByText('kolory', { exact: true }).click();
     await page.getByText('przywróć domyślne').click();
     assert.equal(await root('--accent'), '#0b62c4');
-    assert.equal(await field('akcent, motyw ciemny').inputValue(), '#4da3ff');
+    assert.equal(await field('akcent, .txt, motyw ciemny').inputValue(), '#4da3ff');
+    assert.deepEqual(problems, []);
+  });
+
+  test('colours are named after the extensions they stand for, and old choices survive', async (t) => {
+    const saved = { theme: 'dark', colors: { '--dark-accent': '#ff00ff', '--dark-added': '#00ffff' } }; // from six colours
+    const { mock, page, problems } = await shared.open(t, { storage: saved, prepare: (server) => { server.extensions = ['txt', '<b>', 'css']; } });
+    await waitForFiles(page, /./);
+    await page.getByText('kolory', { exact: true }).click();
+    assert.deepEqual(await page.locator('.color:not(.heading) > span').allInnerTexts(), ['tło', 'tekst', 'przygaszony',
+      'akcent, .txt', '.<b>', '.css', 'rozszerzenie 4', 'rozszerzenie 5', 'dodane', 'usunięte']);
+    const values = await page.locator('.color input').evaluateAll((inputs) => inputs.map((input) => input.value));
+    const dark = values.filter((_, index) => index % 2 === 0);
+    assert.deepEqual(dark, DEFAULTS.dark.with(3, '#ff00ff').with(8, '#00ffff'));
+    await page.getByLabel('.css, motyw ciemny', { exact: true }).and(page.locator('input')).fill('#010203');
+    assert.equal(await page.locator('.files .part.ext3').first().evaluate((bar) => getComputedStyle(bar).backgroundColor), 'rgb(1, 2, 3)');
+    assert.equal(mock.requests.filter((request) => request.endsWith('/extensions')).length, 1);
     assert.deepEqual(problems, []);
   });
 
