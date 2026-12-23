@@ -53,3 +53,24 @@ export const selectedShas = (page) => page.locator('.version[aria-selected=true]
   .evaluateAll((rows) => rows.map((row) => row.dataset.sha));
 
 export const subjectOf = (mock, id, sha) => mock.repos.get(id).find(sha).subject;
+
+// The pixels of a screenshot as numbers, 0xrrggbb, from the upper left corner.
+export async function readPixels(page, clip) {
+  const data = (await page.screenshot({ caret: 'initial', clip })).toString('base64');
+  const canvasPage = await page.context().newPage();
+  const { width, bytes } = await canvasPage.evaluate(async (source) => {
+    const picture = new Image();
+    picture.src = `data:image/png;base64,${source}`;
+    await picture.decode();
+    const size = { width: picture.width, height: picture.height };
+    const context = Object.assign(document.createElement('canvas'), size).getContext('2d');
+    context.drawImage(picture, 0, 0);
+    const image = context.getImageData(0, 0, size.width, size.height).data;
+    let text = '';
+    for (let i = 0; i < image.length; i += 8192) text += String.fromCharCode(...image.subarray(i, i + 8192));
+    return { width: size.width, bytes: btoa(text) };
+  }, data);
+  await canvasPage.close();
+  const image = Buffer.from(bytes, 'base64');
+  return { width, pixels: Uint32Array.from({ length: image.length / 4 }, (_, i) => image.readUInt32BE(i * 4) >>> 8) };
+}

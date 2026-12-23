@@ -3,8 +3,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { hexToHsl, hslToHex, parseHex } from '../../public/colors.mjs';
 import { visible } from '../../public/dom.mjs';
-import { largest, linear, logarithmic, parts } from '../../public/scale.mjs';
-import { formatDate, formatSize, strings } from '../../public/strings.mjs';
+import { largest, parts, scales } from '../../public/scale.mjs';
+import { errorText, formatDate, formatSize, strings } from '../../public/strings.mjs';
 import { pick } from '../../public/versions.mjs';
 import { comparePaths } from '../support/mock-server.mjs';
 
@@ -23,6 +23,7 @@ test('numerals are inflected', () => {
 });
 
 test('both scales start at zero and give the largest file the whole width', () => {
+  const { linear, logarithmic } = scales;
   for (const scale of [linear, logarithmic]) {
     assert.equal(scale(0, 5000), 0);
     assert.equal(scale(5000, 5000), 1);
@@ -33,7 +34,7 @@ test('both scales start at zero and give the largest file the whole width', () =
   assert.ok(Math.abs(step - 1 / 20) < 1e-12, 'every doubling adds the same length');
 });
 
-test('lines of a file in one version and in a comparison', () => {
+test('the bar of a file in one version and in a comparison', () => {
   assert.deepEqual(parts({ size: 10 }), [{ role: 'accent', from: 0, to: 10 }]);
   assert.equal(parts({ size: null }), null);
   const compare = (status, fromSize, toSize) => parts({ status, fromSize, toSize });
@@ -63,7 +64,16 @@ test('characters that would hide or reorder a name become visible', () => {
   assert.equal(visible('a\nb\tc\u0007'), 'a↵b⇥c<U+0007>');
   assert.equal(visible(' a b  '), ' a b␣␣');
   assert.equal(visible('\u202Etxt.exe \ud800'), '<U+202E>txt.exe <U+D800>');
-  assert.equal(visible('zażółć 👨‍👩‍👧 日本'), 'zażółć 👨‍👩‍👧 日本');
+  assert.equal(visible('zażółć 👨‍👩‍👧 ❤️ 1️⃣ 日本'), 'zażółć 👨‍👩‍👧 ❤️ 1️⃣ 日本');
+  assert.equal(visible('pl\u00adain\u200d.txt\u00a0'), 'pl<U+00AD>ain<U+200D>.txt␣');
+  const start = performance.now();
+  visible(`a${' '.repeat(200_000)}b`);
+  assert.ok(performance.now() - start < 200, 'a long run of spaces costs nothing');
+});
+
+test('an unknown error code still has a text', () => {
+  assert.equal(errorText('bad_password'), 'złe hasło');
+  for (const code of ['something_new', 'constructor', undefined]) assert.equal(errorText(code), 'błąd serwera');
 });
 
 test('colours survive the way through hue, saturation and lightness', () => {

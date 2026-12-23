@@ -1,84 +1,105 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
+import { readPixels, setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
 
 const shared = setUp();
 const EPSILON = 0.04; // px: the browser keeps lengths in 1/64 px
 
-// The geometry of every file row, relative to the left edge of the view.
-const measure = (page) => page.evaluate(() => {
+// The geometry of every file row, relative to the left edge of the view. Groups out of sight are drawn
+// for the measurement, which is much faster; it must not change their place or size.
+const measure = async (page) => JSON.parse(await page.evaluate(() => {
   const list = document.querySelector('.files');
   const left = list.getBoundingClientRect().left;
   const number = (value) => Math.round(value * 1e4) / 1e4;
-  const bar = (element) => [...element.children].map((part) => {
-    const box = part.getBoundingClientRect();
-    return { role: part.className, left: number(box.left - left), width: number(box.width), height: box.height };
-  });
-  return {
+  const groups = [...list.children];
+  const boxes = () => JSON.stringify([list.scrollWidth, ...groups.map((group) => group.getBoundingClientRect())]);
+  const skipped = boxes();
+  groups.forEach((group) => group.style.setProperty('content-visibility', 'visible'));
+  const steady = boxes() === skipped;
+  const result = {
+    steady,
     width: list.clientWidth,
     rows: [...list.querySelectorAll('.file')].map((row) => {
-      const [top, name, bottom] = row.children;
       const box = row.getBoundingClientRect();
-      const rowText = name.querySelector('.directory, .base').getBoundingClientRect();
+      const name = row.querySelector('.name');
+      const nameBox = name.getBoundingClientRect();
+      const texts = [...name.querySelectorAll('.directory, .base')];
       return {
-        path: [...name.querySelectorAll('.directory, .base')].map((part) => part.textContent).join(''),
+        path: texts.map((text) => text.textContent).join(''),
         sign: name.querySelector('.sign')?.textContent ?? null,
         unknown: name.querySelector('.unknown')?.textContent ?? null,
         y: box.top,
         height: box.height,
-        textLeft: number((name.querySelector('.sign') ?? name.firstElementChild).getBoundingClientRect().left - left),
-        pathLeft: number(rowText.left - left),
-        topGap: name.getBoundingClientRect().top - top.getBoundingClientRect().bottom,
-        bottomGap: bottom.getBoundingClientRect().top - name.getBoundingClientRect().bottom,
-        nameHeight: name.getBoundingClientRect().height,
-        top: bar(top),
-        bottom: bar(bottom),
+        rowLeft: number(box.left - left),
+        nameLeft: number(nameBox.left - left),
+        pathLeft: number(texts[0].getBoundingClientRect().left - left),
+        nameTop: nameBox.top - box.top,
+        nameHeight: nameBox.height,
+        parts: [...row.querySelectorAll('.part')].map((part) => {
+          const partBox = part.getBoundingClientRect();
+          return {
+            role: part.className.replace('part ', ''),
+            left: number(partBox.left - left),
+            width: number(partBox.width),
+            top: partBox.top - box.top,
+            height: partBox.height,
+          };
+        }),
       };
     }),
   };
-});
+  groups.forEach((group) => group.style.removeProperty('content-visibility'));
+  return JSON.stringify(result); // one string: Playwright is slow at handing over thousands of objects
+}));
 
 function near(actual, expected, message) {
   assert.ok(Math.abs(actual - expected) <= EPSILON, `${message}: ${actual} instead of ${expected}`);
 }
 
-function checkRows({ width, rows }, files, expectedParts) {
+const SCALES = {
+  'log₂': (size, max) => Math.log2(size + 1) / Math.log2(max + 1),
+  liniowa: (size, max) => size / max,
+};
+
+function checkRows({ steady, width, rows }, files, expectedParts, scale) {
+  assert.ok(steady, 'groups out of sight take exactly their place');
   assert.equal(rows.length, files.length);
-  const known = files.flatMap((file) => expectedParts(file) ?? []).map((part) => part.to);
-  const max = Math.max(...known);
-  const scales = { top: (size) => Math.log2(size + 1) / Math.log2(max + 1), bottom: (size) => size / max };
-  const pitch = rows[1].y - rows[0].y;
+  const max = Math.max(...files.flatMap((file) => expectedParts(file) ?? []).map((part) => part.to));
+  const length = (size) => SCALES[scale](size, max) * width;
   let full = 0;
+  let thin = 0;
 
   rows.forEach((row, index) => {
     const file = files[index];
     assert.equal(row.path, file.path);
-    assert.equal(row.height, rows[0].height, 'equal heights');
-    assert.equal(row.y, rows[0].y + index * pitch, 'equal distances');
-    assert.equal(row.nameHeight, 14, 'a name takes one line');
-    assert.ok(row.topGap >= 0 && row.bottomGap >= 0, 'lines do not cover the name');
-    assert.equal(row.textLeft, (file.path.split('/').length - 1) * 16, 'indent');
+    assert.equal(row.height, 20, 'equal heights');
+    assert.equal(row.y, rows[0].y + index * 24, 'equal distances, 4 px apart');
+    assert.equal(row.rowLeft, 0);
+    assert.equal(row.nameLeft, 6 + (file.path.split('/').length - 1) * 16, 'indent');
+    assert.deepEqual([row.nameTop, row.nameHeight], [1, 18], 'the name is inside its bar, between the walls');
 
     const expected = expectedParts(file);
     assert.equal(row.unknown, expected ? null : 'brak treści');
-    for (const [name, scale] of Object.entries(scales)) {
-      const drawn = row[name];
-      assert.deepEqual(drawn.map((part) => part.role), (expected ?? []).map((part) => part.role), file.path);
-      drawn.forEach((part, i) => {
-        near(part.left, scale(expected[i].from) * width, `${file.path} ${name} start`);
-        near(part.width, (scale(expected[i].to) - scale(expected[i].from)) * width, `${file.path} ${name} length`);
-        assert.equal(part.height, 2);
-      });
-      if (drawn.length) assert.equal(drawn[0].left, 0, 'lines start at the left edge');
-    }
+    assert.deepEqual(row.parts.map((part) => part.role), (expected ?? []).map((part) => part.role), file.path);
+    row.parts.forEach((part, i) => {
+      const { from, to } = expected[i];
+      near(part.left, length(from), `${file.path} start`);
+      near(part.width, length(to) - length(from), `${file.path} length`);
+      assert.deepEqual([part.top, part.height], [0, 20], 'a bar is as high as its row');
+      if (part.width > 0 && part.width < 1) thin += 1;
+    });
+    if (expected) assert.equal(row.parts[0].left, 0, 'bars start at the left edge');
     if (expected?.at(-1).to === max) {
       full += 1;
-      for (const line of [row.top, row.bottom]) near(line.at(-1).left + line.at(-1).width, width, 'the largest file');
+      near(row.parts.at(-1).left + row.parts.at(-1).width, width, 'the largest file');
     }
   });
   assert.ok(full >= 1, 'the largest file takes the whole width');
-  assert.ok(pitch - rows[0].height > 4, 'a gap between rows');
+  return { thin };
 }
+
+const useScale = (page, name) => page.locator('.options').getByText(name, { exact: true }).click();
+const headerHeight = (page) => page.locator('header').evaluate((header) => header.clientHeight);
 
 const inOneVersion = (file) => (file.size === null ? null : [{ role: 'accent', from: 0, to: file.size }]);
 
@@ -99,18 +120,21 @@ together('layout', () => {
         const repo = mock.repos.get('landscape');
         await waitForFiles(page, repo.find(repo.head).subject);
         const { files } = repo.files(repo.head);
-        checkRows(await measure(page), files, inOneVersion);
+        checkRows(await measure(page), files, inOneVersion, 'log₂');
 
         const facts = await page.locator('.facts').innerText();
         assert.match(facts, new RegExp(`${repo.head.slice(0, 8)}[^]*${files.length} plik[^]*największy plik: 20,0 MB`));
-        assert.ok(await page.locator('header').evaluate((header) => header.clientHeight) <= 60, 'at most two lines');
+        assert.ok(await headerHeight(page) <= 60, 'at most two lines');
 
         const background = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
         assert.equal(background, theme === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)');
         assert.equal(await page.locator('#panel').evaluate((panel) => panel.offsetWidth), 320);
 
+        await useScale(page, 'liniowa');
+        const { thin } = checkRows(await measure(page), files, inOneVersion, 'liniowa');
+        assert.ok(thin > 1000, 'typical files are thinner than a pixel: no minimum');
         await page.setViewportSize({ width: width - 137, height: 700 });
-        checkRows(await measure(page), files, inOneVersion);
+        checkRows(await measure(page), files, inOneVersion, 'liniowa');
         assert.deepEqual(problems, []);
       });
 
@@ -125,13 +149,15 @@ together('layout', () => {
         const { files } = repo.compare(older, repo.head);
         const different = files.filter((file) => file.status !== 'same');
         const shown = await measure(page);
-        checkRows(shown, different, inComparison);
-        const signs = { added: '+', removed: '−', changed: '~', same: '' };
+        checkRows(shown, different, inComparison, 'log₂');
+        const signs = { added: '+', removed: '−', changed: '~' };
+        const gap = shown.rows[0].pathLeft - shown.rows[0].nameLeft;
+        assert.ok(gap > 10);
         shown.rows.forEach((row, index) => {
           assert.equal(row.sign, signs[different[index].status]);
-          near(row.pathLeft - row.textLeft, shown.rows[0].pathLeft - shown.rows[0].textLeft, 'a constant gap for the sign');
+          near(row.pathLeft - row.nameLeft, gap, 'a constant gap for the sign');
         });
-        assert.ok(await page.locator('header').evaluate((header) => header.clientHeight) <= 60, 'at most two lines');
+        assert.ok(await headerHeight(page) <= 60, 'at most two lines');
         const [from, to] = await page.locator('.side').allInnerTexts();
         assert.ok(from.startsWith(older.slice(0, 8)) && to.startsWith(repo.head.slice(0, 8)), 'older → newer');
         for (const status of ['added', 'removed', 'changed']) {
@@ -139,9 +165,15 @@ together('layout', () => {
           assert.match(await page.locator(`.facts .${status}`).innerText(), new RegExp(`^.${count} `));
         }
 
+        await useScale(page, 'liniowa');
+        checkRows(await measure(page), different, inComparison, 'liniowa');
         await page.getByText('wszystkie', { exact: true }).click();
-        checkRows(await measure(page), files, inComparison);
+        const all = await measure(page);
+        checkRows(all, files, inComparison, 'liniowa');
+        all.rows.forEach((row) => near(row.pathLeft - row.nameLeft, gap, 'the same gap without a sign'));
         assert.match(await page.locator('.facts').innerText(), /największy plik: 20,0 MB/);
+        await useScale(page, 'log₂');
+        checkRows(await measure(page), files, inComparison, 'log₂');
         assert.deepEqual(problems, []);
       });
     }
@@ -151,9 +183,11 @@ together('layout', () => {
     const { mock, page } = await shared.open(t, { address: '#repo=garden' });
     const repo = mock.repos.get('garden');
     await waitForFiles(page, 'Hostile');
+    await useScale(page, 'liniowa');
     const one = await measure(page);
-    assert.equal(one.rows.find((row) => row.path === 'not-downloaded.bin').unknown, 'brak treści');
-    assert.deepEqual(one.rows.find((row) => row.path === 'empty.txt').top.map((part) => part.width), [0]);
+    const unknown = one.rows.find((row) => row.path === 'not-downloaded.bin');
+    assert.deepEqual([unknown.unknown, unknown.parts], ['brak treści', []]);
+    assert.deepEqual(one.rows.find((row) => row.path === 'empty.txt').parts.map((part) => part.width), [0]);
 
     await versions(page).nth(3).locator('.check').click();
     await waitForFiles(page, '→');
@@ -161,13 +195,73 @@ together('layout', () => {
     const { files } = repo.compare(repo.commits[0].sha, repo.head);
     const { rows, width } = await measure(page);
     assert.equal(rows.length, files.length);
-    const row = (path) => rows[files.findIndex((file) => file.path === path)];
-    assert.deepEqual(row('grows.txt').bottom.map((part) => part.role), ['accent', 'added']);
-    near(row('grows.txt').bottom[0].width, width * (1024 / 16384), 'common part');
-    near(row('grows.txt').bottom[1].width, width * (3072 / 16384), 'difference');
-    assert.deepEqual(row('shrinks.txt').top.map((part) => part.role), ['accent', 'removed']);
-    assert.deepEqual(row('old.txt').top.map((part) => part.role), ['removed']);
-    assert.deepEqual(row('README.md').top.map((part) => part.role), ['muted']);
+    const partsOf = (path) => rows[files.findIndex((file) => file.path === path)].parts;
+    const roles = (path) => partsOf(path).map((part) => part.role);
+    assert.deepEqual(roles('grows.txt'), ['accent', 'added']);
+    near(partsOf('grows.txt')[0].width, width * (1024 / 16384), 'common part');
+    near(partsOf('grows.txt')[1].width, width * (3072 / 16384), 'difference');
+    assert.deepEqual(roles('shrinks.txt'), ['accent', 'removed']);
+    assert.deepEqual(roles('old.txt'), ['removed']);
+    assert.deepEqual(roles('rewritten.txt'), ['accent']);
+    assert.deepEqual(roles('README.md'), ['muted']);
+
+    await page.setViewportSize({ width: 900, height: 900 });
+    const cut = await page.locator('.side .mono').evaluateAll((shas) => shas.some((sha) => {
+      const [whole, side] = [sha.getBoundingClientRect(), sha.parentElement.getBoundingClientRect()];
+      return whole.right > side.right + 1 || sha.scrollWidth > sha.clientWidth + 1;
+    }));
+    assert.equal(cut, false, 'a long subject does not cut the other SHA');
+  });
+
+  test('the scale is chosen in the header and remembered', async (t) => {
+    const { page, problems } = await shared.open(t);
+    await waitForFiles(page, /./);
+    const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
+    const list = page.locator('.files');
+    assert.deepEqual(await picked(), ['log₂']);
+    await list.evaluate((element) => { element.scrollTop = 4000; });
+    await useScale(page, 'liniowa');
+    assert.equal(await list.evaluate((element) => element.scrollTop), 4000, 'the place stays');
+    await page.reload();
+    await waitForFiles(page, /./);
+    assert.deepEqual(await picked(), ['liniowa']);
+    await versions(page).nth(2).locator('.check').click();
+    await waitForFiles(page, '→');
+    assert.deepEqual(await picked(), ['różnice', 'liniowa']);
+    await page.evaluate(() => localStorage.setItem('git-visualisations.scale', 'constructor'));
+    await page.reload();
+    await waitForFiles(page, '→');
+    assert.deepEqual(await picked(), ['różnice', 'log₂']);
+    assert.deepEqual(problems, []);
+  });
+
+  // What is painted: walls of 1 px, a hole that is gone under 2 px, letters that nothing crosses.
+  test('frames on the screen', async (t) => {
+    const { page } = await shared.open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    const sizes = [1, 1.6, 2, 2.3, 2.49, 2.5, 3, 3.5, 40.3];
+    await page.evaluate((list) => list.forEach((size, index) => {
+      const file = document.querySelectorAll('.file')[index];
+      file.querySelectorAll('.part').forEach((part) => part.remove());
+      const part = document.createElement('span');
+      part.className = 'part accent';
+      part.style.width = `${size}px`;
+      file.prepend(part);
+      file.querySelector('.name').style.left = size === list.at(-1) ? '30px' : '100px'; // crosses the last one
+    }), sizes);
+    const box = await page.locator('.files').boundingBox();
+    const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 60, height: sizes.length * 24 });
+    const columns = Array.from({ length: 60 }, (_, x) => x);
+    const accent = (index, y) => columns.filter((x) => pixels[(index * 24 + y) * width + x] === 0x4da3ff);
+    sizes.forEach((size, index) => {
+      const end = Math.round(size);
+      const whole = columns.slice(0, end);
+      assert.deepEqual(accent(index, 0), whole, `upper wall of ${size} px`);
+      assert.deepEqual(accent(index, 19), whole, `lower wall of ${size} px`);
+      assert.deepEqual(accent(index, 20), [], 'a gap below');
+      const walls = size === sizes.at(-1) ? [0] : [...new Set([0, end - 1])];
+      for (const y of [1, 10, 18]) assert.deepEqual(accent(index, y), walls, `inside of ${size} px, line ${y}`);
+    });
   });
 
   test('hostile names are text in one row, not cut and not wrapped', async (t) => {
@@ -179,7 +273,7 @@ together('layout', () => {
     assert.ok(paths.includes('docs/line↵break<U+0007>.txt'));
     assert.ok(paths.includes('docs/spaces at the end␣␣'));
     assert.ok(paths.includes('docs/<U+202E>txt.exe'));
-    assert.ok(rows.every((row) => row.height === rows[0].height && row.nameHeight === 14));
+    assert.ok(rows.every((row) => row.height === rows[0].height && row.nameHeight === 18));
     assert.equal(await page.locator('.files img, .files b, header b, header u, .versions i').count(), 0);
 
     const list = page.locator('.files');

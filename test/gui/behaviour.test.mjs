@@ -5,7 +5,7 @@ import { selectedShas, setUp, subjectOf, title, together, versions, waitForFiles
 const shared = setUp();
 const shasOf = (mock, id) => mock.repos.get(id).versions().versions.map((version) => version.sha);
 const hash = (page) => page.evaluate(() => decodeURIComponent(location.hash));
-const refreshed = (page) => page.locator('.refresh span').filter({ hasText: 'stan z' }).waitFor();
+const refreshed = (page) => page.locator('.refresh span').filter({ hasText: /^stan z/ }).waitFor();
 const returnToTab = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const isRefresh = (request) => request.endsWith('/refresh');
 
@@ -184,13 +184,14 @@ together('behaviour', () => {
   });
 
   test('a failed refresh is a caption, and the data stay', async (t) => {
-    const { mock, page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     await waitForFiles(page, /./);
     await page.getByText('nie udało się odświeżyć').waitFor();
     assert.ok(await page.locator('.file').count() > 3000);
     mock.failRefresh = false;
     await page.getByText('odśwież', { exact: true }).click();
     await refreshed(page);
+    assert.deepEqual(problems, []);
   });
 
   test('errors are shown in the header and go away', async (t) => {
@@ -221,6 +222,104 @@ together('behaviour', () => {
     assert.deepEqual(await selectedShas(page), [shas[0], shas[3]]);
     await page.evaluate(() => { location.hash = '#repo=landscape'; });
     await waitForFiles(page, subjectOf(mock, 'landscape', mock.repos.get('landscape').head));
+  });
+
+  test('the remark about a missing version comes and goes with the choice', async (t) => {
+    const { page } = await shared.open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    await refreshed(page);
+    const remark = title(page).getByText('wybranej wersji już nie ma');
+    await page.evaluate(() => { location.hash = `#repo=garden&v=${'0'.repeat(40)}`; });
+    await remark.waitFor();
+    await versions(page).first().click();
+    await remark.waitFor({ state: 'hidden' });
+  });
+
+  test('a repository that failed to load can be opened again', async (t) => {
+    const { mock, page, problems } = await shared.open(t);
+    const repo = (name) => page.locator('.repos').getByText(name);
+    await waitForFiles(page, /./);
+    mock.fail('garden/versions', 500, 'internal');
+    mock.failRefresh = true;
+    await repo('garden').click();
+    await title(page).getByText('błąd serwera').waitFor();
+    assert.equal(await hash(page), '#repo=garden');
+    mock.fail('garden/versions');
+    await page.getByText('odśwież', { exact: true }).click(); // fails, but the local data are there
+    await waitForFiles(page, 'Hostile');
+
+    mock.fail('landscape/versions', 500, 'internal');
+    await repo('landscape').click();
+    await title(page).getByText('błąd serwera').waitFor();
+    mock.fail('landscape/versions');
+    await repo('landscape').click();
+    await waitForFiles(page, subjectOf(mock, 'landscape', mock.repos.get('landscape').head));
+    assert.deepEqual(problems, []);
+  });
+
+  test('a refresh that ends while a repository is opening does not disturb it', async (t) => {
+    const { mock, page } = await shared.open(t, {
+      address: '#repo=garden', prepare: (server) => server.delay('garden/refresh', 700),
+    });
+    await waitForFiles(page, 'Hostile');
+    await page.locator('.repos').getByText('meadow').click();
+    await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
+    mock.delay('garden/versions', 900);
+    await page.locator('.repos').getByText('garden').click();
+    await waitForFiles(page, 'Hostile');
+    await page.goBack();
+    await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
+    assert.equal(await hash(page), '#repo=meadow');
+  });
+
+  test('a session that ended: the clicked repository opens after logging in and is refreshed', async (t) => {
+    const { mock, page, problems } = await shared.open(t);
+    await waitForFiles(page, /./);
+    await refreshed(page);
+    const logIn = async () => {
+      await page.locator('main input').fill(mock.password);
+      await page.locator('main input').press('Enter');
+    };
+    mock.logOut();
+    await page.locator('.repos').getByText('garden').click();
+    await logIn();
+    await waitForFiles(page, 'Hostile');
+    await refreshed(page);
+
+    mock.repos.get('garden').commitUpstream('Upstream news', { 'news.txt': 5 });
+    mock.logOut();
+    await page.getByText('odśwież', { exact: true }).click();
+    await logIn();
+    await waitForFiles(page, 'Upstream news');
+    await refreshed(page);
+
+    // A slow refresh from before the login still ends its caption after it.
+    mock.delay('/refresh', 1000);
+    await page.getByText('odśwież', { exact: true }).click();
+    await page.waitForTimeout(100);
+    mock.logOut();
+    await versions(page).nth(2).click();
+    await logIn();
+    await page.getByText('odświeżam…').waitFor();
+    await refreshed(page);
+    assert.deepEqual(problems, []);
+  });
+
+  test('a background refresh does not take the focus from the switches', async (t) => {
+    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    await refreshed(page);
+    await versions(page).nth(2).locator('.check').click();
+    await waitForFiles(page, '→');
+    await page.getByText('wszystkie', { exact: true }).click();
+    // Some sizes are missing, so the comparison is asked for again after a refresh.
+    const again = page.waitForResponse('**/compare/**');
+    await page.getByText('odśwież', { exact: true }).evaluate((button) => button.click());
+    await again;
+    await page.waitForTimeout(200);
+    await waitForFiles(page, '→');
+    assert.ok(mock.requests.filter((request) => request.includes('/compare/')).length >= 2);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'wszystkie');
   });
 
   test('comparing versions with the same files', async (t) => {

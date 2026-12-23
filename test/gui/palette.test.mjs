@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
+import { readPixels, setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
 
 const shared = setUp();
 
@@ -27,21 +27,9 @@ async function coloursWithoutText(page) {
       text-decoration: none !important; }`);
     document.adoptedStyleSheets = [sheet];
   });
-  const image = (await page.screenshot({ caret: 'initial' })).toString('base64');
+  const { pixels } = await readPixels(page);
   await page.evaluate(() => { document.adoptedStyleSheets = []; });
-  const canvas = await page.context().newPage();
-  const colours = await canvas.evaluate(async (data) => {
-    const picture = new Image();
-    picture.src = `data:image/png;base64,${data}`;
-    await picture.decode();
-    const context = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height }).getContext('2d');
-    context.drawImage(picture, 0, 0);
-    const pixels = new Uint32Array(context.getImageData(0, 0, picture.width, picture.height).data.buffer);
-    return [...new Set(pixels)].map((pixel) =>
-      `#${[pixel, pixel >> 8, pixel >> 16].map((part) => (part & 255).toString(16).padStart(2, '0')).join('')}`);
-  }, image);
-  await canvas.close();
-  return colours;
+  return [...new Set(pixels)].map((pixel) => `#${pixel.toString(16).padStart(6, '0')}`);
 }
 
 together('palette', () => {
@@ -107,7 +95,7 @@ together('palette', () => {
 
     await field('akcent, motyw ciemny').fill('#ff00ff');
     assert.equal(await root('--accent'), '#ff00ff');
-    assert.equal(await page.locator('.bar .accent').first().evaluate((bar) => getComputedStyle(bar).backgroundColor), 'rgb(255, 0, 255)');
+    assert.equal(await page.locator('.part.accent').first().evaluate((bar) => getComputedStyle(bar).backgroundColor), 'rgb(255, 0, 255)');
     await field('akcent, motyw jasny').fill('#00ff00');
     assert.equal(await root('--accent'), '#ff00ff', 'the other theme changes on its own');
 
