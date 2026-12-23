@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { extensionShares } from './extensions.mjs';
 import { git, gitOrNull, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
 import { compareTrees, parseTree, sortByPath } from './tree.mjs';
@@ -63,6 +64,7 @@ class Repository {
   #sizeWaitMs;
   #log;
   #history = { fingerprint: null };
+  #extensions = { sha: null, shares: new Map() };
   #sizes = new Map(); // blob id -> bytes
   #queue = Promise.resolve(); // everything that talks to the remote, one at a time
   #reads = new Set(); // file lists being prepared
@@ -102,6 +104,15 @@ class Repository {
       await this.#loadSizes([from, to], [...fromTree, ...toTree], signal);
       return { from, to, files: compareTrees(fromTree, toTree, (file) => this.#sizeOf(file)) };
     });
+  }
+
+  /** Shares of extensions in the newest version of the default branch. Needs no file contents. */
+  async extensionShares() {
+    const { defaultSha: sha } = await this.#loadHistory();
+    if (sha !== this.#extensions.sha) {
+      this.#extensions = { sha, shares: sha ? extensionShares(await this.#tree(sha)) : new Map() };
+    }
+    return this.#extensions.shares;
   }
 
   /**
