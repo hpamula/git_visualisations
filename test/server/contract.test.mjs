@@ -1,15 +1,14 @@
 // The data part of the HTTP contract: repos, versions, files and compare.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
+import { readdirSync, readFileSync, readlinkSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { addCommit, BIG_FILE_SIZE, gitIn, makeRepo, ODD_FILES } from '../support/make-repo.mjs';
+import { addCommit, BIG_FILE_SIZE, gitIn, makeRepo, ODD_FILES, SUBMODULE } from '../support/make-repo.mjs';
 import { clone, startServer, tempDir } from './helpers.mjs';
 
 const SHA = /^[0-9a-f]{40}$/;
 const IDENTITY = ['-c', 'user.name=Ada Example', '-c', 'user.email=someone@example.com'];
-const SUBMODULE = '160000';
 
 /** Serves the repository at `path` as "demo"; the readers insist on a 200. */
 async function serve(t, path) {
@@ -489,11 +488,7 @@ test('compare tells apart names that look alike, kinds of files and submodule ve
         ['empty.txt/inside.txt', 'x'], // a directory in place of a file
       ],
     });
-    gitIn(dir, ['fast-import', '--quiet'], [
-      'commit refs/heads/main', 'committer Ada Example <someone@example.com> 1800000000 +0000', 'data 4', 'Move',
-      'from refs/heads/main^0', `M ${SUBMODULE} ${'ab'.repeat(20)} vendor/library`, '',
-    ].join('\n'));
-    return gitIn(dir, ['rev-parse', 'main']);
+    return addCommit(dir, { files: [['vendor/library', 'ab'.repeat(20), SUBMODULE]] });
   });
   const { files } = await api.compare(commits.last, extra);
   assert.deepEqual(files.filter(({ status }) => status !== 'same'), [
@@ -623,4 +618,15 @@ test('reading changes nothing in the repository', async (t) => {
   }
   assert.deepEqual(snapshot(dir), before);
   assert.equal(gitIn(dir, ['count-objects', '-v']), objects);
+});
+
+test('a clone that disappears gives internal errors which do not tell where it was', async (t) => {
+  const { dir, get, post, logs } = await serveOdd(t);
+  renameSync(join(dir, '.git'), join(dir, 'moved'));
+  for (const response of [await get('/api/repos/demo/versions'), await post('/api/repos/demo/refresh')]) {
+    assert.equal(response.status, 500);
+    assert.deepEqual(response.json, { error: { code: 'internal', message: 'Internal error' } });
+    assert.match(response.headers['content-security-policy'], /default-src 'none'/);
+  }
+  assert.equal(logs.length, 2);
 });

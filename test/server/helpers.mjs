@@ -1,5 +1,4 @@
 // Shared set-up for the server tests.
-import { execFile } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -89,14 +88,4 @@ export async function startServer(t, { repos = [], publicDir = '/nonexistent', p
     get: (path) => send(port, { path, headers: { cookie } }),
     post: (path, body) => send(port, { method: 'POST', path, headers: { cookie, origin }, body }),
   };
-}
-
-/** Runs the command to its end; resolves with {code, stdout, stderr}. */
-export function runCommand(args, options = {}) {
-  const command = new URL('../../bin/git-visualisations.mjs', import.meta.url).pathname;
-  return new Promise((resolve) => {
-    execFile(process.execPath, [command, ...args], { timeout: 10_000, ...options }, (error, stdout, stderr) => {
-      resolve({ code: error ? error.code : 0, stdout, stderr });
-    });
-  });
 }

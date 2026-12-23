@@ -122,6 +122,13 @@ describe('branches of versions', () => {
     assert.deepEqual(tips(history), { local: ['main (local)'], s5000: ['side'], m5000: ['main'] });
   });
 
+  test('tens of thousands of tags and branches on one commit are handled', (t) => {
+    const refs = refList(Object.fromEntries(Array.from({ length: 50_000 }, (_, i) => [`${i % 2 ? 'tags' : 'heads'}/n${i}`, 'c1'])));
+    const history = timed(t, () => describeHistory(graph('c1:'), refs, headAt('n0', 'c1')));
+    assert.equal(history.versions[0].tags.length, 25_000);
+    assert.equal(history.versions[0].branches.length, 25_000);
+  });
+
   test('a linear history of 100 000 commits is handled', (t) => {
     const count = 100_000;
     const commits = graph(...Array.from({ length: count }, (_, i) => `c${count - i}:${i < count - 1 ? `c${count - i - 1}` : ''}`));

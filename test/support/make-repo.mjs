@@ -7,7 +7,7 @@
 // The history is written with `git fast-import`, so it is quick, has names that a file
 // system could refuse, and gives the same commit ids every time. No files are checked out.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,7 +15,7 @@ const START = 1_700_000_000;
 const REGULAR = '100644';
 const EXECUTABLE = '100755';
 const SYMLINK = '120000';
-const SUBMODULE = '160000';
+export const SUBMODULE = '160000';
 
 /** Path given as bytes where the name is not valid UTF-8. */
 const NOT_UTF8 = Buffer.concat([Buffer.from('names/caf'), Buffer.from([0xe9]), Buffer.from('.txt')]);
@@ -51,6 +51,16 @@ export const ODD_FILES = [
 /** C-style quoting with every byte in octal, which fast-import accepts for any path. */
 const quote = (path) => `"${[...Buffer.from(path)].map((byte) => `\\${byte.toString(8).padStart(3, '0')}`).join('')}"`;
 
+/** The part of a fast-import commit that changes files; a submodule has its commit id as content. */
+function fileChanges(files, remove) {
+  return [
+    ...remove.map((path) => `D ${quote(path)}\n`),
+    ...files.flatMap(([path, content, mode = REGULAR]) => (mode === SUBMODULE
+      ? [`M ${mode} ${content} ${quote(path)}\n`]
+      : [`M ${mode} inline ${quote(path)}\ndata ${Buffer.byteLength(content)}\n`, content, '\n'])),
+  ];
+}
+
 class Stream {
   #parts = [];
   #marks = new Map();
@@ -75,16 +85,7 @@ class Stream {
     this.#add(`commit ${ref}\nmark :${mark}\ncommitter ${author} <someone@example.com> ${this.#time} +0000\n`);
     this.#data(subject);
     parents.forEach((parent, i) => this.#add(`${i ? 'merge' : 'from'} ${this.#ref(parent)}\n`));
-    for (const path of remove) this.#add(`D ${quote(path)}\n`);
-    for (const [path, content, mode = REGULAR] of files) {
-      if (mode === SUBMODULE) {
-        this.#add(`M ${mode} ${content} ${quote(path)}\n`);
-      } else {
-        this.#add(`M ${mode} inline ${quote(path)}\n`);
-        this.#data(content);
-      }
-    }
-    this.#add('\n');
+    this.#add(...fileChanges(files, remove), '\n');
   }
 
   #ref(name) {
@@ -135,13 +136,9 @@ function init(dir) {
 /** Adds one commit on top of a branch and returns its id. */
 export function addCommit(dir, { ref = 'refs/heads/main', subject = 'Another change', files = [], remove = [], time = START + 1_000_000 }) {
   const parent = gitIn(dir, ['rev-parse', '--verify', ref]);
-  const parts = [`commit ${ref}\ncommitter Ada Example <someone@example.com> ${time} +0000\n`,
-    `data ${Buffer.byteLength(subject)}\n${subject}\nfrom ${parent}\n`];
-  for (const path of remove) parts.push(`D ${quote(path)}\n`);
-  for (const [path, content, mode = REGULAR] of files) {
-    parts.push(`M ${mode} inline ${quote(path)}\ndata ${Buffer.byteLength(content)}\n`, content, '\n');
-  }
-  gitIn(dir, ['fast-import', '--quiet'], Buffer.concat(parts.map((part) => Buffer.from(part))));
+  const header = `commit ${ref}\ncommitter Ada Example <someone@example.com> ${time} +0000\n`
+    + `data ${Buffer.byteLength(subject)}\n${subject}\nfrom ${parent}\n`;
+  gitIn(dir, ['fast-import', '--quiet'], Buffer.concat([header, ...fileChanges(files, remove)].map((part) => Buffer.from(part))));
   return gitIn(dir, ['rev-parse', '--verify', ref]);
 }
 
@@ -218,6 +215,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [dir, files, commits] = process.argv.slice(2);
   if (!dir) {
     console.error('Usage: make-repo.mjs <new directory> [<files> <commits>]');
+    process.exit(1);
+  }
+  if (existsSync(dir) && readdirSync(dir).length) {
+    console.error(`Not empty: ${resolve(dir)}`);
     process.exit(1);
   }
   if (files) makeLargeRepo(resolve(dir), { files: Number(files), commits: Number(commits ?? 2000) });

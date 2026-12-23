@@ -148,6 +148,16 @@ test('a plain repository has the requested size, as a function and from the comm
   assertSound(one);
 });
 
+test('the command refuses a directory that is not empty', (t) => {
+  const dir = tempDir(t);
+  makeLargeRepo(dir, { files: 1, commits: 1 });
+  const before = refs(dir);
+  const { status, stderr } = runScript([dir]);
+  assert.equal(status, 1);
+  assert.match(stderr, /^Not empty: /);
+  assert.equal(refs(dir), before);
+});
+
 test('without a directory the command explains itself and makes nothing', (t) => {
   const cwd = tempDir(t);
   const { status, stdout, stderr } = spawnSync(process.execPath, [SCRIPT], { cwd, encoding: 'utf8' });

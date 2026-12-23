@@ -245,7 +245,7 @@ test('every API address except the login answers 401 without a cookie', async (t
     if (method !== 'HEAD') messages.add(reply.text);
   }
   assert.equal(messages.size, 1, 'the answer does not tell what exists');
-  assert.equal(typeof JSON.parse([...messages][0]).error.code, 'string');
+  assert.equal(JSON.parse([...messages][0]).error.code, 'unauthorized');
 });
 
 test('local Host names are accepted with any port, for files and for the API', async (t) => {

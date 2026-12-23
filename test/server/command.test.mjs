@@ -1,6 +1,6 @@
 // The command as a real process, its configuration and the password file.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer as createTcpServer } from 'node:net';
@@ -12,9 +12,16 @@ import { Worker } from 'node:worker_threads';
 import { defaultStateDir, loadPassword } from '../../src/auth.mjs';
 import { assignIds, parseCommandLine } from '../../src/config.mjs';
 import { gitIn, makeLargeRepo } from '../support/make-repo.mjs';
-import { clone, runCommand, send, tempDir } from './helpers.mjs';
+import { clone, send, tempDir } from './helpers.mjs';
 
 const COMMAND = fileURLToPath(new URL('../../bin/git-visualisations.mjs', import.meta.url));
+
+/** Runs the command to its end; resolves with {code, stdout, stderr}. */
+const runCommand = (args, options) => new Promise((resolve) => {
+  execFile(process.execPath, [COMMAND, ...args], { timeout: 10_000, ...options }, (error, stdout, stderr) => {
+    resolve({ code: error ? error.code : 0, stdout, stderr });
+  });
+});
 
 // Repositories told apart by their number of commits: 1, 2 and 3.
 const shared = tempDir({ after });
@@ -232,7 +239,23 @@ describe('mistakes end with a clear message and a non-zero exit code', () => {
     mkdirSync(dir);
     writeFileSync(join(dir, 'file.txt'), 'made-up\n');
     await assertFails(t, ['--port', '0', dir], /not a git repository.*plain/i);
-    await assertFails(t, ['--port', '0', join(dir, 'file.txt')], /not a git repository.*file\.txt/i);
+    await assertFails(t, ['--port', '0', join(dir, 'file.txt')], /no such directory.*file\.txt/i);
+  });
+
+  test('git that cannot be found or refuses the repository is named as the reason', async (t) => {
+    const dir = tempDir(t);
+    const { env } = isolated(t);
+    const noGit = await runCommand(['--port', '0', one], { env: { ...env, PATH: dir } });
+    assert.equal(noGit.code, 1);
+    assert.match(noGit.stderr, /git was not found/);
+
+    const odd = clone(one, join(dir, 'odd'));
+    gitIn(odd, ['config', 'core.repositoryFormatVersion', '1']);
+    gitIn(odd, ['config', 'extensions.madeup', '1']);
+    await assertFails(t, ['--port', '0', odd], /odd: .*madeup/);
+    const treeless = join(dir, 'treeless');
+    gitIn(one, ['clone', '--quiet', '--no-checkout', '--filter=tree:0', `file://${one}`, treeless]);
+    await assertFails(t, ['--port', '0', treeless], /without trees/);
   });
 
   test('a port already in use', async (t) => {
