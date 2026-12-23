@@ -1,0 +1,90 @@
+// Every text shown to the user, in Polish, and the formatting of numbers, sizes and dates.
+
+const plural = (n, one, few, many) => {
+  if (n === 1) return one;
+  const tens = n % 100;
+  const units = n % 10;
+  return units >= 2 && units <= 4 && !(tens >= 12 && tens <= 14) ? few : many;
+};
+
+const count = (n, ...forms) => `${n} ${plural(n, ...forms)}`;
+
+const pad = (n) => String(n).padStart(2, '0');
+
+export function formatDate(date) {
+  if (Number.isNaN(date.getTime())) return strings.unknownDate;
+  return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${date.getFullYear()} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+export function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  const kilobytes = (bytes / 1024).toFixed(1);
+  const text = Number(kilobytes) < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return text.replace('.', ',');
+}
+
+export const strings = {
+  loading: 'wczytuję…',
+
+  repos: 'repozytoria',
+  noRepos: 'w konfiguracji nie ma żadnego repo',
+  versions: 'wersje',
+  noVersions: 'to repo nie ma jeszcze żadnej wersji',
+  tag: (name) => `tag ${name}`,
+  branch: (name) => `gałąź ${name}`,
+  versionGone: 'wybranej wersji już nie ma',
+
+  refresh: 'odśwież',
+  refreshing: 'odświeżam…',
+  refreshedAt: (date) => `stan z ${formatDate(date)}`,
+  neverRefreshed: 'jeszcze nie odświeżano',
+  refreshFailed: 'nie udało się odświeżyć',
+
+  theme: 'motyw',
+  themes: { light: 'jasny', dark: 'ciemny' },
+  colors: 'kolory',
+  colorNames: {
+    bg: 'tło',
+    fg: 'tekst',
+    muted: 'przygaszony',
+    accent: 'akcent',
+    added: 'dodane',
+    removed: 'usunięte',
+  },
+  colorOf: (color, theme) => `${color}, motyw ${theme}`,
+  sliders: ['odcień', 'nasycenie', 'jasność'],
+  resetColors: 'przywróć domyślne',
+
+  files: (n) => count(n, 'plik', 'pliki', 'plików'),
+  added: (n) => `+${count(n, 'dodany', 'dodane', 'dodanych')}`,
+  removed: (n) => `−${count(n, 'usunięty', 'usunięte', 'usuniętych')}`,
+  changed: (n) => `~${count(n, 'zmieniony', 'zmienione', 'zmienionych')}`,
+  signs: { added: '+', removed: '−', changed: '~', same: '' },
+  largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
+  scope: 'zakres',
+  scopes: { changes: 'różnice', all: 'wszystkie' },
+  scale: 'skala',
+  scales: { logarithmic: 'log₂', linear: 'liniowa' },
+  noChanges: 'te wersje mają takie same pliki',
+  noFiles: 'ta wersja nie ma plików',
+  noContent: 'brak treści',
+  unknownDate: 'data nieznana',
+
+  password: 'hasło',
+  enter: 'wejdź',
+  noSession: 'hasło dobre, ale przeglądarka nie przyjęła ciasteczka',
+
+  errors: {
+    bad_password: 'złe hasło',
+    too_many_attempts: 'za dużo prób, odczekaj chwilę',
+    not_found: 'nie ma takiej wersji albo repo',
+    forbidden: 'serwer odrzucił to żądanie',
+    bad_request: 'serwer nie rozumie tego żądania',
+    internal: 'błąd serwera',
+    network: 'brak połączenia z serwerem',
+  },
+};
+
+export const errorText = (code) =>
+  (Object.hasOwn(strings.errors, code) ? strings.errors[code] : strings.errors.internal);

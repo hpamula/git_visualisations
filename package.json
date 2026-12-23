@@ -1,0 +1,17 @@
+{
+  "name": "git-visualisations",
+  "version": "0.1.0",
+  "description": "Local, read-only visualisation of code and changes in git repositories",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": { "git-visualisations": "bin/git-visualisations.mjs" },
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node bin/git-visualisations.mjs",
+    "test": "npm run test:server && npm run test:gui",
+    "test:server": "node --test \"test/server/**/*.test.mjs\"",
+    "test:gui": "node --test \"test/gui/**/*.test.mjs\""
+  },
+  "devDependencies": { "playwright": "1.61.0" }
+}

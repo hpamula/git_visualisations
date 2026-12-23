@@ -1,0 +1,45 @@
+// Small DOM helpers. Data reaches the page only as text nodes.
+
+export function el(tag, attributes = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name.startsWith('on')) element.addEventListener(name.slice(2), value);
+    else element.setAttribute(name, value);
+  }
+  element.append(...children);
+  return element;
+}
+
+export const button = (text, onclick, attributes = {}) =>
+  el('button', { type: 'button', onclick, ...attributes }, text);
+
+// A row of plain captions, one of them picked. `options` is [[value, caption], ...].
+export function choice(label, options, onPick) {
+  const buttons = new Map(options.map(([value, caption]) => [value, button(caption, () => onPick(value))]));
+  const element = el('div', { class: 'choice', role: 'group', 'aria-label': label }, ...buttons.values());
+  const set = (picked) => {
+    for (const [value, item] of buttons) item.setAttribute('aria-pressed', String(value === picked));
+  };
+  return { element, set };
+}
+
+// Makes characters that would hide, break or reorder a name visible: control characters and line
+// breaks, invisible and direction-changing characters, lone surrogates, spaces at the end.
+// Joiners and variation selectors stay where they belong: after characters from outside ASCII.
+const HIDDEN = new RegExp([
+  '[\\p{Cc}\\p{Zl}\\p{Zp}\\p{Cs}]',
+  '(?<=^|[ -~])[\\u200c\\u200d\\ufe00-\\ufe0f](?!\\u20e3)',
+  '(?![\\u200c\\u200d\\ufe00-\\ufe0f])\\p{Default_Ignorable_Code_Point}',
+].join('|'), 'gu');
+const SYMBOLS = { '\n': '↵', '\t': '⇥' };
+
+const codeOf = (character) => `<U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`;
+
+export function visible(text) {
+  const end = text.trimEnd().length;
+  return (text.slice(0, end) + text.slice(end).replace(/\p{Zs}/gu, '␣')).replace(HIDDEN, (character) =>
+    SYMBOLS[character] ?? codeOf(character));
+}
+
+// In a path also every space that only looks like the usual one.
+export const visiblePath = (path) => visible(path).replace(/(?! )\p{Zs}/gu, codeOf);

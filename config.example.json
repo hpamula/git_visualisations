@@ -1,0 +1,6 @@
+{
+  "port": 4777,
+  "repos": [
+    { "name": "demo", "path": "/abs/path/to/clone" }
+  ]
+}

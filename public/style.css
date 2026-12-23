@@ -1,0 +1,553 @@
+/* The palette: the only colours in the whole interface. theme.js reads the defaults from here. */
+:root {
+  --dark-bg: #000000;
+  --dark-fg: #e8e8e8;
+  --dark-muted: #7d7d7d;
+  --dark-accent: #4da3ff;
+  --dark-added: #3fb950;
+  --dark-removed: #ff6b6b;
+
+  --light-bg: #ffffff;
+  --light-fg: #1a1a1a;
+  --light-muted: #707070;
+  --light-accent: #0b62c4;
+  --light-added: #1a7f37;
+  --light-removed: #cf222e;
+}
+/* End of the palette. */
+
+:root {
+  --bg: var(--light-bg);
+  --fg: var(--light-fg);
+  --muted: var(--light-muted);
+  --accent: var(--light-accent);
+  --added: var(--light-added);
+  --removed: var(--light-removed);
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  --bg: var(--dark-bg);
+  --fg: var(--dark-fg);
+  --muted: var(--dark-muted);
+  --accent: var(--dark-accent);
+  --added: var(--dark-added);
+  --removed: var(--dark-removed);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  background-color: var(--bg);
+  color: var(--fg);
+  font: 13px/18px system-ui, sans-serif;
+}
+
+body {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  height: 100vh;
+  overflow: hidden;
+}
+
+.mono,
+.files {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  font-size: 12px;
+}
+
+::selection {
+  background-color: var(--accent);
+  color: var(--bg);
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+/* ---- Scrollbars */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar,
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background-color: var(--bg);
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--muted);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-color: var(--muted) var(--bg);
+  }
+}
+
+/* ---- Controls */
+
+button,
+input {
+  appearance: none;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  caret-color: var(--accent);
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+  text-align: left;
+}
+
+button:hover {
+  text-decoration: underline;
+}
+
+button[aria-pressed='false'] {
+  color: var(--muted);
+}
+
+button[aria-pressed='true'],
+button[aria-expanded='true'] {
+  color: var(--accent);
+}
+
+input[type='text'],
+input[type='password'] {
+  border: 1px solid var(--muted);
+  padding: 1px 4px;
+}
+
+input[aria-invalid='true'] {
+  border-color: var(--removed);
+  text-decoration: underline wavy var(--removed);
+}
+
+/* The browser paints its own background under a remembered password. */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus {
+  box-shadow: inset 0 0 0 100px var(--bg);
+  -webkit-text-fill-color: var(--fg);
+}
+
+input[type='range'] {
+  height: 18px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 2px;
+  background-color: var(--muted);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 8px;
+  height: 14px;
+  margin-top: -6px;
+  background-color: var(--accent);
+}
+
+input[type='range']::-moz-range-track {
+  height: 2px;
+  background-color: var(--muted);
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 8px;
+  height: 14px;
+  border: 0;
+  border-radius: 0;
+  background-color: var(--accent);
+}
+
+.choice {
+  display: flex;
+  gap: 4px 12px;
+}
+
+/* ---- Panel */
+
+#panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--muted);
+}
+
+.repos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-height: 30vh;
+  overflow-y: auto;
+  padding: 12px 12px 6px;
+}
+
+.repos button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.refresh {
+  display: flex;
+  gap: 12px;
+  padding: 0 12px 10px;
+}
+
+.refresh span {
+  color: var(--muted);
+}
+
+.versions {
+  position: relative;
+  flex: 1;
+  min-height: 80px;
+  overflow-y: auto;
+}
+
+/* Rows out of sight cost nothing: 42 px is a row with one line of details. */
+.version {
+  content-visibility: auto;
+  contain-intrinsic-height: auto 42px;
+  position: relative;
+  padding: 4px 8px 4px 34px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.version:focus-visible {
+  outline-offset: -2px;
+}
+
+/* The whole left strip of a row is the check box; only the square is drawn. */
+.check {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 34px;
+}
+
+.check::before {
+  content: '';
+  position: absolute;
+  top: 7px;
+  left: 12px;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--muted);
+}
+
+.check:hover::before {
+  border-color: var(--accent);
+}
+
+.version[aria-selected='true'] .check::before {
+  border-color: var(--accent);
+  background-color: var(--accent);
+}
+
+.version[aria-selected='true'] .subject {
+  color: var(--accent);
+}
+
+.subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.details span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 12px;
+}
+
+/* ---- Colours */
+
+.colors {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 10px 12px 2px;
+}
+
+.color {
+  display: grid;
+  grid-template-columns: 1fr 14px 68px 14px 68px;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.heading {
+  color: var(--muted);
+}
+
+.heading span:not(:first-child) {
+  grid-column: span 2;
+}
+
+.color input {
+  width: 100%;
+}
+
+.swatch {
+  height: 14px;
+  border: 1px solid var(--muted);
+}
+
+.swatch[aria-expanded='true'] {
+  outline: 2px solid var(--accent);
+}
+
+.sliders {
+  padding: 2px 0 8px;
+}
+
+.sliders label {
+  display: grid;
+  grid-template-columns: 70px 1fr;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+
+/* ---- Main view */
+
+#view {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-left: 12px;
+}
+
+header {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 12px 12px 10px 0;
+}
+
+.title {
+  display: flex;
+  align-items: start;
+  gap: 12px;
+}
+
+.what {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Two versions share the place; a short subject leaves the rest to the other one. */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(58px, max-content) auto minmax(58px, max-content);
+}
+
+.what:empty,
+.status:empty,
+.facts > :empty {
+  display: none;
+}
+
+.status {
+  flex: none;
+}
+
+/* Always in the same place, whatever stands on the left. */
+.options {
+  display: flex;
+  flex: none;
+  gap: 24px;
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+/* Only the subject gives way, the SHA is always whole. */
+.side {
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+}
+
+.side .mono {
+  flex: none;
+}
+
+.side .subject {
+  min-width: 0;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  color: var(--muted);
+}
+
+.facts .added,
+.sign.added {
+  color: var(--added);
+}
+
+.facts .removed,
+.sign.removed {
+  color: var(--removed);
+}
+
+.facts .changed,
+.sign.changed {
+  color: var(--accent);
+}
+
+.files {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* The content is as wide as the view, which the bars are measured by; the padding makes room for
+   names longer than that. */
+.files ul {
+  box-sizing: content-box;
+  width: 100%;
+  padding-right: max(0px, var(--longest) - 100%);
+  content-visibility: auto;
+  list-style: none;
+}
+
+.file {
+  position: relative;
+  display: flex;
+  height: 20px;
+  margin-bottom: 4px;
+}
+
+/* A bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would
+   not let it be narrower than 2 px; under 2 px the hole disappears. */
+.part {
+  position: relative;
+  flex: none;
+}
+
+.part::before {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  background-color: var(--bg);
+}
+
+/* The right wall again, over the hole: rounded to whole pixels, a hole narrower than half a pixel would
+   cover it. */
+.part::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 max(0px, 100% - 1px);
+}
+
+.part.accent,
+.part.accent::after {
+  background-color: var(--accent);
+}
+
+.part.added,
+.part.added::after {
+  background-color: var(--added);
+}
+
+.part.removed,
+.part.removed::after {
+  background-color: var(--removed);
+}
+
+.part.muted,
+.part.muted::after {
+  background-color: var(--muted);
+}
+
+/* The background keeps the end of a short bar from crossing the letters; the upper and the lower wall
+   stay visible. */
+.name {
+  position: absolute;
+  top: 1px;
+  height: 18px;
+  overflow-y: clip;
+  background-color: var(--bg);
+  white-space: pre;
+}
+
+.segment,
+.directory,
+.base {
+  unicode-bidi: isolate;
+}
+
+.directory,
+.unknown {
+  color: var(--muted);
+}
+
+.unknown {
+  margin-left: 2ch;
+}
+
+.sign {
+  display: inline-block;
+  width: 2ch;
+  user-select: none;
+}
+
+/* ---- Password */
+
+.login {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 12px 0;
+}
+
+.login label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
