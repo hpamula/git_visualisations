@@ -164,7 +164,9 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
 
   return createHttpServer(async (req, res) => {
     const closed = new AbortController();
-    res.on('close', () => closed.abort());
+    res.on('close', () => {
+      if (!res.writableFinished) closed.abort(); // the client left without its answer
+    });
     let reply;
     try {
       reply = await respond(req, closed.signal);

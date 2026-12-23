@@ -152,10 +152,20 @@ describe('partial clones', { concurrency: 4 }, () => {
     assert.equal(remote.connections(), 1);
   });
 
+  test('a version that had to queue behind a slow fetch is fetched as well', async (t) => {
+    const { target, commits, remote, server } = await setUp(t, { partial: true, repositoryOptions: { sizeWaitMs: 200 } });
+    remote.hold();
+    const answers = await Promise.all([commits.first, commits.last].map((sha) => getJson(server, `/files/${sha}`)));
+    for (const answer of answers) assert.ok(unknownSizes(answer).length > 20);
+    remote.release();
+    await until(() => [commits.first, commits.last].every((sha) => missingIn(target, sha).length === 0), 'all blobs arrive');
+    assert.equal(remote.connections(), 2);
+  });
+
   test('what the remote says is logged on one line, without control characters or credentials', async (t) => {
     const { dir, target, commits, server } = await setUp(t, { partial: true });
     const script = join(dir, 'rude');
-    writeFileSync(script, `#!/bin/sh\nprintf '\\033[2Jone\\nhttps://made-up-token@example.com/x\\n' >&2\nexit 1\n`, { mode: 0o755 });
+    writeFileSync(script, `#!/bin/sh\nprintf '\\033[2Jone\\nhttps://made-up:to/ken@example.com/x\\n' >&2\nexit 1\n`, { mode: 0o755 });
     gitIn(target, ['config', 'remote.origin.uploadpack', script]);
     await getJson(server, `/files/${commits.last}`);
     assertFetchFailed(await server.post(`${DEMO}/refresh`));

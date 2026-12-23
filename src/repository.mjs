@@ -2,12 +2,14 @@
 // missing objects. The working tree and local branches are never touched.
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { git, gitOrNull, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
 import { compareTrees, parseTree, sortByPath } from './tree.mjs';
 
 const FETCH_TIMEOUT_MS = 300_000;
 const SIZE_WAIT_MS = 30_000;
+const PACK_IDLE_MS = 1000;
 // Gives up on a silent HTTP connection long before the limit for a slow one.
 const HTTP_STALL = ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30'];
 const SHA = /^[0-9a-f]{40}$/;
@@ -17,6 +19,26 @@ const REF_FORMAT = ['refname', 'objectname', 'objecttype', '*objectname', '*obje
 const LOG_FIELDS = ['%H', '%P', '%ct', '%an', '%s'];
 
 const lines = (buffer) => buffer.toString('utf8').split('\n').filter(Boolean);
+
+/** Half-received packs: Map of path -> size and time of the last write. */
+function unfinishedPacks(dir) {
+  const names = existsSync(dir) ? readdirSync(dir).filter((name) => name.startsWith('tmp_')) : [];
+  return new Map(names.map((name) => {
+    const stats = statSync(join(dir, name), { throwIfNoEntry: false });
+    return [join(dir, name), `${stats?.size} ${stats?.mtimeMs}`];
+  }));
+}
+
+/** A failed fetch leaves its pack behind. One that still grows belongs to another git process. */
+async function removeAbandonedPacks(dir, before) {
+  const added = [...unfinishedPacks(dir)].filter(([path]) => !before.has(path));
+  if (!added.length) return;
+  await delay(PACK_IDLE_MS);
+  const now = unfinishedPacks(dir);
+  for (const [path, state] of added) {
+    if (now.get(path) === state) rmSync(path, { force: true });
+  }
+}
 
 /** Opens a work tree, a linked work tree or a bare repository. */
 export async function openRepository(path, options) {
@@ -113,13 +135,11 @@ class Repository {
 
   async #network(args, input) {
     const packs = (await this.#git(['rev-parse', '--path-format=absolute', '--git-path', 'objects/pack'])).toString().trim();
-    const unfinished = () => (existsSync(packs) ? readdirSync(packs).filter((name) => name.startsWith('tmp_')) : []);
-    const before = new Set(unfinished());
+    const before = unfinishedPacks(packs);
     try {
       return await this.#git([...HTTP_STALL, ...args], { input, network: true, timeoutMs: this.#fetchTimeoutMs });
     } catch (error) {
-      // A stopped git leaves its half-received pack behind.
-      if (error.timedOut) unfinished().filter((name) => !before.has(name)).forEach((name) => rmSync(join(packs, name), { force: true }));
+      await removeAbandonedPacks(packs, before);
       throw error;
     }
   }
@@ -210,7 +230,8 @@ class Repository {
     if (!wanted.size) return;
     let missing = await this.#missingBlobs(shas, wanted);
     if (missing.length) {
-      const fetched = this.#enqueue(() => (signal?.aborted ? missing : this.#fetchBlobs(shas, wanted)));
+      const absent = new Set(missing); // `wanted` may change before the queue gets there
+      const fetched = this.#enqueue(() => (signal?.aborted ? [...absent] : this.#fetchBlobs(shas, absent)));
       let timer;
       const tooLong = new Promise((resolve) => {
         timer = setTimeout(resolve, this.#sizeWaitMs, missing);
@@ -279,12 +300,16 @@ class Repository {
     return { changed: JSON.stringify(refs) !== before, refreshedAt: this.#refreshedAt };
   }
 
-  /** The configured refspecs, without those that would write outside refs/remotes/. */
+  /**
+   * The configured refspecs, without those that would write outside refs/remotes/.
+   * Branches are always fetched, also into a bare or mirror clone.
+   */
   async #fetchRefspecs() {
     const output = await gitOrNull(this.#location, ['config', '--get-all', 'remote.origin.fetch']);
     const configured = output ? lines(output) : [];
     const safe = configured.filter((refspec) => refspec.split(':')[1]?.startsWith('refs/remotes/'));
-    if (!safe.length) return ['+refs/heads/*:refs/remotes/origin/*'];
+    const hasBranches = safe.some((refspec) => /^\+?refs\/(heads\/|\*)/.test(refspec));
+    if (!hasBranches) safe.push('+refs/heads/*:refs/remotes/origin/*');
     return [...safe, ...configured.filter((refspec) => refspec.startsWith('^'))];
   }
 }

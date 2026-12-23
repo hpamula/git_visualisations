@@ -25,7 +25,7 @@ const LINGER_MS = 1000;
 const running = new Set();
 
 /** Git repeats text from the remote: no control characters may reach a terminal, no credentials a log. */
-const printable = (text) => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\/\/[^/\s]*@/g, '//').trim();
+const printable = (text) => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\/\/\S*@/g, '//').trim();
 
 export class GitError extends Error {
   constructor(command, { exitCode, stderr, timedOut, network }) {
@@ -95,8 +95,9 @@ export function git(location, args, { input = '', network = false, timeoutMs = 0
     running.add(child);
     child.on('error', (error) => {
       finish();
-      const noGit = error.code === 'ENOENT' && existsSync(location.cwd);
-      reject(noGit ? new Error('git was not found; install it or add it to PATH') : error);
+      if (error.code !== 'ENOENT') reject(error);
+      else if (existsSync(location.cwd)) reject(new Error('git was not found; install it or add it to PATH'));
+      else reject(new Error(`No such directory: ${location.cwd}`));
     });
     if (!child.stdout) return; // out of file descriptors; the error event follows
     child.stdout.on('data', (chunk) => stdout.push(chunk));

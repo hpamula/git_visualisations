@@ -1,6 +1,6 @@
 // Refreshing from the remote, and what a refresh must leave alone.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { addCommit, gitIn, makeRepo } from '../support/make-repo.mjs';
@@ -203,16 +203,22 @@ describe('refresh', { concurrency: 4 }, () => {
     assert.equal((await refreshing).changed, true);
   });
 
-  test('a stopped fetch leaves no half-received pack, but other files stay', async (t) => {
-    const { dir, target, server } = await setUp(t, { repositoryOptions: { fetchTimeoutMs: 700 } });
-    const packs = join(target, '.git/objects/pack');
-    const script = join(dir, 'half');
-    writeFileSync(script, `#!/bin/sh\ntouch '${packs}/tmp_pack_half'\nexec sleep 30\n`, { mode: 0o755 });
-    gitIn(target, ['config', 'remote.origin.uploadpack', script]);
-    writeFileSync(join(packs, 'tmp_pack_other'), '');
-    assertFetchFailed(await server.post(`${DEMO}/refresh`));
-    assert.deepEqual(readdirSync(packs).filter((name) => name.startsWith('tmp_')), ['tmp_pack_other']);
-  });
+  for (const [how, ending] of [['stopped', 'exec sleep 30'], ['broken', 'exit 1']]) {
+    test(`a ${how} fetch leaves no half-received pack, but those of others stay`, async (t) => {
+      const { dir, target, server } = await setUp(t, { repositoryOptions: { fetchTimeoutMs: 700 } });
+      const packs = join(target, '.git/objects/pack');
+      const script = join(dir, 'half');
+      writeFileSync(script, `#!/bin/sh\ntouch '${packs}/tmp_pack_half' '${packs}/tmp_pack_growing'\n${ending}\n`, { mode: 0o755 });
+      gitIn(target, ['config', 'remote.origin.uploadpack', script]);
+      writeFileSync(join(packs, 'tmp_pack_old'), '');
+      const growing = setInterval(() => {
+        if (existsSync(join(packs, 'tmp_pack_growing'))) appendFileSync(join(packs, 'tmp_pack_growing'), 'more');
+      }, 50);
+      t.after(() => clearInterval(growing));
+      assertFetchFailed(await server.post(`${DEMO}/refresh`));
+      assert.deepEqual(readdirSync(packs).filter((name) => name.startsWith('tmp_')).sort(), ['tmp_pack_growing', 'tmp_pack_old']);
+    });
+  }
 
   test('a refresh that hangs is stopped at the time limit and leaves nothing behind', async (t) => {
     const { source, target, commits, remote, server } = await setUp(t, { repositoryOptions: { fetchTimeoutMs: 1500 } });
@@ -291,6 +297,20 @@ describe('refresh', { concurrency: 4 }, () => {
       });
     }
   }
+
+  test('a mirror clone with a refspec of its own for other refs still gets new branches', async (t) => {
+    const makeClone = (source, target) => {
+      gitIn(source, ['clone', '--quiet', '--mirror', `file://${source}`, target]);
+      gitIn(target, ['config', '--add', 'remote.origin.fetch', '+refs/pull/*/head:refs/remotes/origin/pr/*']);
+      return target;
+    };
+    const { source, target, server } = await setUp(t, { makeClone });
+    const before = localBranches(target);
+    const added = addCommit(source, {});
+    assert.equal((await refresh(server)).changed, true);
+    assert.equal((await getJson(server, '/versions')).defaultSha, added);
+    assert.equal(localBranches(target), before);
+  });
 
   test('a remote address cannot run a command', async (t) => {
     const { dir, target, commits, server } = await setUp(t, { partial: true });
