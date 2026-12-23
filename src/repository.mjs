@@ -233,7 +233,7 @@ class Repository {
     const before = JSON.stringify(await this.#readRefs());
     // --force lets a tag moved on the remote move here as well.
     await this.#network(['fetch', '--prune', '--tags', '--force', '--no-write-fetch-head',
-      '--recurse-submodules=no', 'origin', ...(await this.#fetchRefspecs())]);
+      '--recurse-submodules=no', ...(await this.#fetchSource())]);
     let refs = await this.#readRefs();
     if (!refs.some((ref) => ref.name === ORIGIN_HEAD)) {
       // Missing, or left pointing at a branch that is gone.
@@ -244,12 +244,15 @@ class Repository {
     return { changed: JSON.stringify(refs) !== before, refreshedAt: this.#refreshedAt };
   }
 
-  /** None (use the configured ones), unless those would write outside refs/remotes/. */
-  async #fetchRefspecs() {
+  /**
+   * The remote alone (its configured refspecs apply), unless those would write outside refs/remotes/.
+   * They would still apply next to refspecs given here, hence the empty --refmap.
+   */
+  async #fetchSource() {
     const configured = await gitOrNull(this.#location, ['config', '--get-all', 'remote.origin.fetch']);
     const refspecs = configured ? lines(configured) : [];
     const safe = refspecs.length > 0
       && refspecs.every((refspec) => refspec.startsWith('^') || refspec.split(':')[1]?.startsWith('refs/remotes/'));
-    return safe ? [] : ['+refs/heads/*:refs/remotes/origin/*'];
+    return safe ? ['origin'] : ['--refmap=', 'origin', '+refs/heads/*:refs/remotes/origin/*'];
   }
 }

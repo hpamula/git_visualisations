@@ -89,10 +89,8 @@ export function createAuth(password, { now = Date.now } = {}) {
 
     hasSession(cookieHeader = '') {
       return cookieHeader.split(';').some((pair) => {
-        const [name, value = ''] = pair.trim().split('=');
-        if (name !== cookieName) return false;
-        const [expires, signature = ''] = value.split('.');
-        return sameText(signature, hmac(key, expires)) && Number(expires) > now() / 1000;
+        const [, name, expires, signature] = pair.trim().match(/^([\w-]+)=(\d+)\.([\w-]+)$/) ?? [];
+        return name === cookieName && sameText(signature, hmac(key, expires)) && Number(expires) > now() / 1000;
       });
     },
   };

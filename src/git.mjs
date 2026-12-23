@@ -105,6 +105,7 @@ export function git(location, args, { input = '', network = false, timeoutMs = 0
       }, LINGER_MS)));
     }
     child.on('close', (exitCode) => {
+      if (timedOut) signalGroup(child, 'SIGKILL'); // helpers that outlived git
       finish();
       if (exitCode === 0 && !timedOut) resolve(Buffer.concat(stdout));
       else reject(new GitError(command, { exitCode, stderr: Buffer.concat(stderr).toString(), timedOut }));

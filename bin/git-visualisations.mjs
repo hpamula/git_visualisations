@@ -20,6 +20,13 @@ async function main() {
     return;
   }
 
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => {
+      stopAll();
+      process.exit(0);
+    });
+  }
+
   const repos = await Promise.all(options.repos.map(async ({ id, name, path }) => (
     { id, name, repository: await openRepository(path, { log }) }
   )));
@@ -32,12 +39,6 @@ async function main() {
   console.log(`Listening on http://127.0.0.1:${server.address().port}/`);
   console.log(`The password is in ${file} (or run with --print-password)`);
 
-  for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => {
-      stopAll();
-      process.exit(0);
-    });
-  }
 }
 
 main().catch((error) => {
