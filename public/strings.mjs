@@ -12,6 +12,7 @@ const count = (n, ...forms) => `${n} ${plural(n, ...forms)}`;
 const pad = (n) => String(n).padStart(2, '0');
 
 export function formatDate(date) {
+  if (Number.isNaN(date.getTime())) return strings.unknownDate;
   return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${date.getFullYear()} ` +
     `${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
@@ -68,9 +69,11 @@ export const strings = {
   noChanges: 'te wersje mają takie same pliki',
   noFiles: 'ta wersja nie ma plików',
   noContent: 'brak treści',
+  unknownDate: 'data nieznana',
 
   password: 'hasło',
   enter: 'wejdź',
+  noSession: 'hasło dobre, ale przeglądarka nie przyjęła ciasteczka',
 
   errors: {
     bad_password: 'złe hasło',

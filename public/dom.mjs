@@ -33,8 +33,13 @@ const HIDDEN = new RegExp([
 ].join('|'), 'gu');
 const SYMBOLS = { '\n': '↵', '\t': '⇥' };
 
+const codeOf = (character) => `<U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`;
+
 export function visible(text) {
   const end = text.trimEnd().length;
   return (text.slice(0, end) + text.slice(end).replace(/\p{Zs}/gu, '␣')).replace(HIDDEN, (character) =>
-    SYMBOLS[character] ?? `<U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
+    SYMBOLS[character] ?? codeOf(character));
 }
+
+// In a path also every space that only looks like the usual one.
+export const visiblePath = (path) => visible(path).replace(/(?! )\p{Zs}/gu, codeOf);

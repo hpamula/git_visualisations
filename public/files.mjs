@@ -1,5 +1,5 @@
 // The main view: a header, and one row per file: its name inside a bar as long as the file is large.
-import { choice, el, visible } from './dom.mjs';
+import { choice, el, visible, visiblePath } from './dom.mjs';
 import { largest, parts, scales } from './scale.mjs';
 import { formatDate, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
@@ -12,6 +12,12 @@ const SCALE_KEY = 'git-visualisations.scale'; // in localStorage
 
 const depthOf = (file) => file.path.split('/').length - 1;
 const nameStart = (file) => MARGIN + depthOf(file) * INDENT;
+
+const isAscii = (text) => /^[ -~]*$/.test(text);
+
+// Names written from right to left must not change places with each other, so each one stands apart.
+const directories = (path) => (isAscii(path) ? [path]
+  : path.split('/').slice(0, -1).flatMap((name) => [el('span', { class: 'segment' }, name), '/']));
 
 // The parts of the bar stand side by side; the name lies over them.
 function fileRow(file, length) {
@@ -26,9 +32,9 @@ function fileRow(file, length) {
   const name = el('div', { class: 'name' });
   name.style.setProperty('left', `${nameStart(file)}px`);
   if (file.status) name.append(el('span', { class: `sign ${file.status}` }, strings.signs[file.status]));
-  const path = visible(file.path);
+  const path = visiblePath(file.path);
   const slash = path.lastIndexOf('/') + 1;
-  if (slash) name.append(el('span', { class: 'directory' }, path.slice(0, slash)));
+  if (slash) name.append(el('span', { class: 'directory' }, ...directories(path.slice(0, slash))));
   name.append(el('span', { class: 'base' }, path.slice(slash)));
   if (!segments) name.append(el('span', { class: 'unknown' }, strings.noContent));
   row.append(name);
@@ -37,16 +43,17 @@ function fileRow(file, length) {
 
 // Rows come in groups, and the browser skips the work for groups out of sight (content-visibility),
 // so that thousands of files appear at once and still can be searched with the browser's own search.
-// A skipped group has no known width, hence `longest`: enough room for the longest name.
-function fileGroups(files, length) {
-  let longest = { width: 0 };
+// A skipped group has no known width, hence `longest`: the room taken by the longest name, in px.
+function fileGroups(files, length, font) {
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.font = font;
+  const column = pen.measureText('0').width; // the font has a fixed width, at least for ASCII
+  let longest = 0;
   for (const file of files) {
-    const indent = nameStart(file);
-    // In characters of the fixed-width font; those from outside Latin may take two.
-    const columns = visible(file.path).replace(/[^\0-\u02ff]/g, '--').length + 4 +
-      (parts(file) ? 0 : strings.noContent.length + 2);
-    const width = indent + columns * 7; // roughly, only to find the longest
-    if (width > longest.width) longest = { width, indent, columns };
+    const path = visiblePath(file.path);
+    const extra = (file.status ? 2 : 0) + (parts(file) ? 0 : 2 + strings.noContent.length);
+    const width = isAscii(path) ? path.length * column : pen.measureText(path).width;
+    longest = Math.max(longest, Math.ceil(nameStart(file) + width + extra * column));
   }
 
   const groups = [];
@@ -54,7 +61,7 @@ function fileGroups(files, length) {
     const rows = files.slice(start, start + GROUP);
     const group = el('ul', {}, ...rows.map((file) => fileRow(file, length)));
     group.style.setProperty('height', `${rows.length * ROW}px`);
-    group.style.setProperty('--longest', `calc(${longest.indent}px + ${longest.columns}ch)`);
+    group.style.setProperty('--longest', `${longest}px`);
     groups.push(group);
   }
   return groups;
@@ -106,7 +113,7 @@ export function createView(element) {
     scaleChoice.set(scale);
     largestText.textContent = max === null ? '' : strings.largest(max);
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
-    list.replaceChildren(...fileGroups(files, (size) => scales[scale](size, max)));
+    list.replaceChildren(...fileGroups(files, (size) => scales[scale](size, max), getComputedStyle(list).font));
   }
 
   function show(files, comparison, nextPlace, title, details) {
@@ -114,6 +121,7 @@ export function createView(element) {
     loading = false;
     status.textContent = notice;
     shown = { files, comparison };
+    what.className = comparison ? 'what pair' : 'what';
     what.replaceChildren(...title);
     facts.replaceChildren(...details, largestText, empty);
     options.hidden = false;

@@ -19,13 +19,6 @@ globalThis.theme = (() => {
 
   let chosen = null; // null: follow the system
   let custom = {};
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey)) ?? {};
-    if (names.includes(saved.theme)) chosen = saved.theme;
-    for (const key of Object.keys(defaults)) {
-      if (isHex(saved.colors?.[key])) custom[key] = saved.colors[key];
-    }
-  } catch { /* no storage or damaged data: defaults */ }
 
   const listeners = [];
   const current = () => chosen ?? (system.matches ? 'dark' : 'light');
@@ -39,6 +32,19 @@ globalThis.theme = (() => {
     for (const listener of listeners) listener();
   }
 
+  function load() {
+    chosen = null;
+    custom = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey)) ?? {};
+      if (names.includes(saved.theme)) chosen = saved.theme;
+      for (const key of Object.keys(defaults)) {
+        if (isHex(saved.colors?.[key])) custom[key] = saved.colors[key];
+      }
+    } catch { /* no storage or damaged data: defaults */ }
+    apply();
+  }
+
   function save() {
     try {
       localStorage.setItem(storageKey, JSON.stringify({ theme: chosen, colors: custom }));
@@ -47,7 +53,9 @@ globalThis.theme = (() => {
   }
 
   system.addEventListener('change', apply);
-  apply();
+  // Another tab saved its choice: take it over, or saving here would undo it.
+  addEventListener('storage', (event) => { if (event.key === storageKey) load(); });
+  load();
 
   return {
     roles,

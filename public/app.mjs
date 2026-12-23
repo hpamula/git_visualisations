@@ -8,6 +8,8 @@ import { errorText, strings } from './strings.mjs';
 import { createVersionList, pick } from './versions.mjs';
 
 const REFRESH_INTERVAL = 30_000; // ms, for refreshing without being asked
+const RETRY_INTERVAL = 10_000; // ms, for asking again about sizes that were not there yet
+const RETRIES = 3;
 const LATEST = 'latest'; // stands in the address for the tip of the default branch
 
 const state = {
@@ -41,9 +43,11 @@ const view = createView(document.getElementById('view'));
 // ---- Requests: a newer one of the same kind cancels the older, so a late answer never wins
 
 const running = {};
+let retryTimer = null;
 
 function cancel(...kinds) {
   for (const kind of kinds) running[kind]?.abort();
+  if (kinds.includes('files')) clearTimeout(retryTimer);
 }
 
 function newest(kind, request) {
@@ -193,6 +197,7 @@ async function refresh({ asked = false } = {}) {
   showRefreshStatus();
   // Without the remote the local data still work, so a list that is missing is asked for anyway.
   if (!failure || !state.versions.length) await loadVersions();
+  else if (shownKey === null) showFiles();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -201,7 +206,9 @@ document.addEventListener('visibilitychange', () => {
 
 // ---- Files of the selected versions
 
-let shownKey = null; // what is on the screen or on its way; null after an error
+let shownKey = null; // what is on the screen or on its way; null when it should be asked for again
+let askedKey = null;
+let retries = 0;
 
 async function showFiles() {
   const { repo } = state;
@@ -210,12 +217,15 @@ async function showFiles() {
   const [newer, older] = state.versions.filter((version) => state.selected.includes(version.sha));
   if (!newer) {
     cancel('files');
+    shownKey = null;
     view.showMessage(strings.noVersions);
     return;
   }
 
   const key = [repo.id, newer.sha, older?.sha].join();
   if (key === shownKey) return;
+  if (key !== askedKey) retries = 0;
+  askedKey = key;
   shownKey = key;
   view.showLoading();
   try {
@@ -224,11 +234,16 @@ async function showFiles() {
       : api.files(repo.id, newer.sha, signal)));
     if (older) view.showComparison(repo.id, older, newer, files);
     else view.showVersion(repo.id, newer, files);
-    // Sizes may be missing only because the server was offline: ask again after the next refresh.
+    // Sizes may be missing because the server is still fetching them or is offline: ask again, first
+    // a few times after a while, later with every refresh.
     const incomplete = files.some((file) => (older
       ? (file.status !== 'added' && file.fromSize === null) || (file.status !== 'removed' && file.toSize === null)
       : file.size === null));
-    if (incomplete) shownKey = null;
+    if (incomplete) {
+      shownKey = null;
+      retries += 1;
+      if (retries <= RETRIES) retryTimer = setTimeout(showFiles, RETRY_INTERVAL);
+    }
   } catch (error) {
     if (error.name !== 'AbortError') shownKey = null;
     onError(error, view.showMessage);
@@ -251,25 +266,26 @@ function askForPassword() {
     } catch (error) {
       return errorText(error.code);
     }
-    await start();
-    return null;
+    return await start() ? null : strings.noSession;
   });
 }
 
+// Returns false when there is no session.
 async function start() {
   try {
     state.repos = (await api.repos()).repos;
   } catch (error) {
     onError(error, view.showMessage);
-    return;
+    return error.status !== 401;
   }
   showRepos();
   if (!state.repos.length) {
     view.showMessage(strings.noRepos);
-    return;
+    return true;
   }
   const { repo, selected } = readAddress();
   await openRepo(repo, selected);
+  return true;
 }
 
 addEventListener('hashchange', () => {

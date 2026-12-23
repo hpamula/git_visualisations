@@ -303,7 +303,7 @@ input[type='range']::-moz-range-thumb {
 .colors {
   max-height: 60vh;
   overflow-y: auto;
-  padding: 10px 12px 0;
+  padding: 10px 12px 2px;
 }
 
 .color {
@@ -376,6 +376,12 @@ header {
   overflow-wrap: anywhere;
 }
 
+/* Two versions share the place; a short subject leaves the rest to the other one. */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(58px, max-content) auto minmax(58px, max-content);
+}
+
 .what:empty,
 .status:empty,
 .facts > :empty {
@@ -400,7 +406,7 @@ header {
 .side {
   display: flex;
   gap: 5px;
-  min-width: 58px;
+  min-width: 0;
 }
 
 .side .mono {
@@ -509,6 +515,7 @@ header {
   white-space: pre;
 }
 
+.segment,
 .directory,
 .base {
   unicode-bidi: isolate;
