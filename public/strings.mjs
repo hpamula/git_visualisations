@@ -63,6 +63,8 @@ export const strings = {
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
   scope: 'zakres',
   scopes: { changes: 'różnice', all: 'wszystkie' },
+  scale: 'skala',
+  scales: { logarithmic: 'log₂', linear: 'liniowa' },
   noChanges: 'te wersje mają takie same pliki',
   noFiles: 'ta wersja nie ma plików',
   noContent: 'brak treści',
@@ -80,3 +82,6 @@ export const strings = {
     network: 'brak połączenia z serwerem',
   },
 };
+
+export const errorText = (code) =>
+  (Object.hasOwn(strings.errors, code) ? strings.errors[code] : strings.errors.internal);

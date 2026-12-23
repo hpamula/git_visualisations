@@ -1,10 +1,10 @@
 // State and behaviour: which repository and versions are shown, when data is loaded and refreshed.
 /* global theme */
-import { api } from './api.mjs';
+import { api, ApiError } from './api.mjs';
 import { createColors } from './colors.mjs';
 import { button, choice, el, visible } from './dom.mjs';
 import { createView } from './files.mjs';
-import { strings } from './strings.mjs';
+import { errorText, strings } from './strings.mjs';
 import { createVersionList, pick } from './versions.mjs';
 
 const REFRESH_INTERVAL = 30_000; // ms, for refreshing without being asked
@@ -54,9 +54,9 @@ function newest(kind, request) {
 
 function onError(error, show) {
   if (error.name === 'AbortError') return;
+  if (!(error instanceof ApiError)) throw error;
   if (error.status === 401) askForPassword();
-  else if (strings.errors[error.code]) show(strings.errors[error.code]);
-  else throw error;
+  else show(errorText(error.code));
 }
 
 // ---- Address: #repo=<id>&v=<sha or latest>,<sha or latest>
@@ -82,7 +82,7 @@ function writeAddress(method) {
 
 function showRepos() {
   repoBox.replaceChildren(...state.repos.map((repo) => button(visible(repo.name), () => {
-    if (repo !== state.repo) openRepo(repo, [LATEST], 'pushState');
+    if (repo !== state.repo || !state.latest) openRepo(repo, [LATEST], 'pushState');
   }, { 'aria-pressed': String(repo === state.repo) })));
 }
 
@@ -97,20 +97,31 @@ async function openRepo(repo, selected, method = 'replaceState') {
   Object.assign(state, { repo, versions: [], latest: null, selected, refreshedAt: null, notice: '' });
   document.title = `${visible(repo.name)} · git-visualisations`;
   markRepo();
+  writeAddress(method);
   versionList.setVersions([]);
   showRefreshStatus();
   shownKey = null;
   view.showMessage(strings.loading);
-  try {
-    applyVersions(await newest('versions', (signal) => api.versions(repo.id, signal)), { method, reveal: true });
-  } catch (error) {
-    onError(error, view.showMessage);
-    return;
-  }
-  refresh();
+  if (await loadVersions()) refresh();
 }
 
-function applyVersions(data, { method = 'replaceState', reveal = false } = {}) {
+async function loadVersions() {
+  const { id } = state.repo;
+  try {
+    applyVersions(await newest('versions', (signal) => api.versions(id, signal)));
+    return true;
+  } catch (error) {
+    onError(error, (text) => {
+      if (state.versions.length) refreshStatus.textContent = text;
+      else view.showMessage(text);
+    });
+    return false;
+  }
+}
+
+function applyVersions(data) {
+  const reveal = !state.versions.length;
+  const before = state.selected.join();
   const known = new Set(data.versions.map((version) => version.sha));
   const latest = known.has(data.defaultSha) ? data.defaultSha : data.versions[0]?.sha ?? null;
 
@@ -118,25 +129,26 @@ function applyVersions(data, { method = 'replaceState', reveal = false } = {}) {
   const following = state.selected.length === 1 && state.selected[0] === state.latest;
   const wanted = following ? [LATEST] : state.selected;
   const present = [...new Set(wanted.map((sha) => (sha === LATEST ? latest : sha)))].filter((sha) => known.has(sha));
-  if (wanted.some((sha) => sha !== LATEST && !known.has(sha))) state.notice = strings.versionGone;
 
   state.versions = data.versions;
   state.latest = latest;
   state.selected = present.length || !latest ? present : [latest];
+  if (wanted.some((sha) => sha !== LATEST && !known.has(sha))) state.notice = strings.versionGone;
+  else if (state.selected.join() !== before) state.notice = '';
   state.refreshedAt = data.refreshedAt;
 
   versionList.setVersions(state.versions);
   versionList.setSelected(state.selected, { reveal });
   showRefreshStatus();
-  writeAddress(method);
+  writeAddress('replaceState');
   showFiles();
 }
 
-function select(selected, method = 'pushState') {
+function select(selected) {
   state.selected = selected;
   state.notice = '';
   versionList.setSelected(selected);
-  writeAddress(method);
+  writeAddress('pushState');
   showFiles();
 }
 
@@ -170,20 +182,17 @@ async function refresh({ asked = false } = {}) {
     failure = error;
   }
   refreshing.delete(repo.id);
-  if (failure) refreshFailed.add(repo.id);
+  if (failure && failure.status !== 401) refreshFailed.add(repo.id);
   else refreshFailed.delete(repo.id);
-  if (state.repo !== repo) return;
+  if (state.repo?.id !== repo.id) return;
 
-  showRefreshStatus();
-  if (failure) {
-    onError(failure, () => {});
+  if (failure?.status === 401) {
+    askForPassword();
     return;
   }
-  try {
-    applyVersions(await newest('versions', (signal) => api.versions(repo.id, signal)));
-  } catch (error) {
-    onError(error, (text) => { refreshStatus.textContent = text; });
-  }
+  showRefreshStatus();
+  // Without the remote the local data still work, so a list that is missing is asked for anyway.
+  if (!failure || !state.versions.length) await loadVersions();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -195,7 +204,8 @@ document.addEventListener('visibilitychange', () => {
 let shownKey = null; // what is on the screen or on its way; null after an error
 
 async function showFiles() {
-  const { repo, notice } = state;
+  const { repo } = state;
+  view.setNotice(state.notice);
   // The list goes from the newest, with every child before its parents.
   const [newer, older] = state.versions.filter((version) => state.selected.includes(version.sha));
   if (!newer) {
@@ -212,8 +222,8 @@ async function showFiles() {
     const { files } = await newest('files', (signal) => (older
       ? api.compare(repo.id, older.sha, newer.sha, signal)
       : api.files(repo.id, newer.sha, signal)));
-    if (older) view.showComparison(repo.id, older, newer, files, notice);
-    else view.showVersion(repo.id, newer, files, notice);
+    if (older) view.showComparison(repo.id, older, newer, files);
+    else view.showVersion(repo.id, newer, files);
     // Sizes may be missing only because the server was offline: ask again after the next refresh.
     const incomplete = files.some((file) => (older
       ? (file.status !== 'added' && file.fromSize === null) || (file.status !== 'removed' && file.toSize === null)
@@ -229,6 +239,8 @@ async function showFiles() {
 
 function askForPassword() {
   cancel('versions', 'files');
+  refreshStarted.clear();
+  refreshFailed.clear();
   state.repo = null;
   repoBox.replaceChildren();
   refreshRow.hidden = true;
@@ -237,7 +249,7 @@ function askForPassword() {
     try {
       await api.login(password);
     } catch (error) {
-      return strings.errors[error.code] ?? strings.errors.internal;
+      return errorText(error.code);
     }
     await start();
     return null;

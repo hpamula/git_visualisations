@@ -1,6 +1,6 @@
-// How a file's size becomes the two lines around its name. Pure functions.
+// How a file's size becomes the bar around its name. Pure functions.
 
-// The parts of a file's lines, from the left edge: [{ role, from, to }] in bytes.
+// The parts of a file's bar, from the left edge: [{ role, from, to }] in bytes.
 // null when a size is unknown and there is nothing to draw.
 export function parts(file) {
   const { status } = file;
@@ -18,7 +18,7 @@ export function parts(file) {
   return [common, { role: toSize > fromSize ? 'added' : 'removed', from: common.to, to: Math.max(fromSize, toSize) }];
 }
 
-// The largest size among the drawn files; it takes the whole width in both scales.
+// The largest size among the drawn files; its bar takes the whole width in both scales.
 export function largest(files) {
   let max = null;
   for (const file of files) {
@@ -28,5 +28,8 @@ export function largest(files) {
   return max;
 }
 
-export const linear = (size, max) => (max > 0 ? size / max : 0);
-export const logarithmic = (size, max) => (max > 0 ? Math.log2(size + 1) / Math.log2(max + 1) : 0);
+// The length of a bar as a fraction of the width of the view; `max` is the largest size shown.
+export const scales = {
+  logarithmic: (size, max) => (max > 0 ? Math.log2(size + 1) / Math.log2(max + 1) : 0),
+  linear: (size, max) => (max > 0 ? size / max : 0),
+};

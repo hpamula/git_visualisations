@@ -24,12 +24,17 @@ export function choice(label, options, onPick) {
 }
 
 // Makes characters that would hide, break or reorder a name visible: control characters and line
-// breaks, spaces at the end, invisible and direction-changing characters, lone surrogates.
-const HIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\u061c\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]| (?= *$)/gu;
-
-const SYMBOLS = { '\n': '↵', '\t': '⇥', ' ': '␣' };
+// breaks, invisible and direction-changing characters, lone surrogates, spaces at the end.
+// Joiners and variation selectors stay where they belong: after characters from outside ASCII.
+const HIDDEN = new RegExp([
+  '[\\p{Cc}\\p{Zl}\\p{Zp}\\p{Cs}]',
+  '(?<=^|[ -~])[\\u200c\\u200d\\ufe00-\\ufe0f](?!\\u20e3)',
+  '(?![\\u200c\\u200d\\ufe00-\\ufe0f])\\p{Default_Ignorable_Code_Point}',
+].join('|'), 'gu');
+const SYMBOLS = { '\n': '↵', '\t': '⇥' };
 
 export function visible(text) {
-  return text.replace(HIDDEN, (character) => SYMBOLS[character] ??
-    `<U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
+  const end = text.trimEnd().length;
+  return (text.slice(0, end) + text.slice(end).replace(/\p{Zs}/gu, '␣')).replace(HIDDEN, (character) =>
+    SYMBOLS[character] ?? `<U+${character.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
 }
