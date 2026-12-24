@@ -1,6 +1,6 @@
 {
   "name": "git-visualisations",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Local, read-only visualisation of code and changes in git repositories",
   "license": "MIT",
   "private": true,
