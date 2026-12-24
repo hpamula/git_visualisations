@@ -548,7 +548,8 @@ header {
 
 /* The content is as wide as the view, which the bars are measured by; the padding makes room for
    names longer than that. */
-.names ul {
+.names ul,
+.names .file {
   box-sizing: content-box;
   width: 100%;
   padding-right: max(0px, var(--longest) - 100%);
@@ -561,7 +562,7 @@ header {
 
 .names .file {
   height: 20px;
-  margin-bottom: 4px;
+  padding-bottom: 4px;
 }
 
 /* Bars alone. A row is a bar of 5 px and 1 px below it, and reacts to the pointer along its whole width. */

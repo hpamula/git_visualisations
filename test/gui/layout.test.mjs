@@ -70,8 +70,8 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
   rows.forEach((row, index) => {
     const file = files[index];
     assert.equal(row.path, file.path);
-    assert.equal(row.height, 20, 'equal heights');
-    assert.equal(row.y, rows[0].y + index * 24, 'equal distances, 4 px apart');
+    assert.equal(row.height, 24, 'equal heights, with the 4 px below the bar');
+    assert.equal(row.y, rows[0].y + index * 24, 'no gaps between rows');
     assert.equal(row.rowLeft, 0);
     assert.equal(row.nameLeft, 6 + (file.path.split('/').length - 1) * 16, 'indent');
     assert.deepEqual([row.nameTop, row.nameHeight], [1, 18], 'the name is inside its bar, between the walls');
@@ -83,7 +83,7 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
       const { from, to } = expected[i];
       near(part.left, length(from), `${file.path} start`);
       near(part.width, length(to) - length(from), `${file.path} length`);
-      assert.deepEqual([part.top, part.height], [0, 20], 'a bar is as high as its row');
+      assert.deepEqual([part.top, part.height], [0, 20], 'equal bars, 4 px apart');
       if (part.width > 0 && part.width < 1) thin += 1;
     });
     if (expected) assert.equal(row.parts[0].left, 0, 'bars start at the left edge');

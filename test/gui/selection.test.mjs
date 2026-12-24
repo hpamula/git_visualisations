@@ -154,6 +154,20 @@ together('selection', () => {
     await check(page, [readme, indexOf('empty.txt')], ['empty.txt  0 B', 'README.md  1000 B']);
   });
 
+  test('names: the whole row can be clicked, also below the frame and when scrolled sideways', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t, { view: 'names', width: 900 });
+    const { x, y } = await rowPlace(page, indexOf('README.md'), NAMES);
+    for (const line of [-NAMES / 2 + 1, NAMES / 2 - 1]) { // the first and the last line of the row
+      await page.mouse.click(x + 200, y + line);
+      await check(page, [indexOf('README.md')], ['README.md  1000 B']);
+      await page.mouse.click(x + 300, y + line);
+      await check(page, [], null);
+    }
+    await page.locator('.files').evaluate((list) => { list.scrollLeft = 1e6; });
+    await clickRow(page, indexOf('README.md'), { height: NAMES });
+    await check(page, [indexOf('README.md')], ['README.md  1000 B']);
+  });
+
   test('Enter and Space pick the file pointed at', async (t) => {
     const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     const repo = mock.repos.get('landscape');
