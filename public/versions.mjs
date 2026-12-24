@@ -84,6 +84,7 @@ export function createVersionList(onPick, onPoint) {
 
   let pointed = null; // row
   let byKeys = false;
+  let isKeyed = false; // the focus came with a key, or keys were used since the pointer was last pressed
 
   function point(row) {
     if (row === pointed) return;
@@ -92,6 +93,8 @@ export function createVersionList(onPick, onPoint) {
     pointed?.classList.add('aimed');
     onPoint(row && nameOf(row));
   }
+  // The second square shows also where the focus is, so while keys are used some version has it.
+  const pointAtFocus = () => point(isKeyed ? element.querySelector('.version:focus') : null);
   const pointAgain = () => { if (pointed) onPoint(nameOf(pointed)); };
 
   element.addEventListener('pointerover', (event) => { if (!byKeys) point(event.target.closest('.version')); });
@@ -100,8 +103,12 @@ export function createVersionList(onPick, onPoint) {
     byKeys = false;
   });
   element.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
-  element.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') point(null); });
-  element.addEventListener('focusin', (event) => point(event.target.closest('.version')));
+  element.addEventListener('pointerdown', () => { isKeyed = false; });
+  element.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') pointAtFocus(); });
+  element.addEventListener('focusin', (event) => {
+    isKeyed ||= event.target.matches(':focus-visible');
+    point(event.target.closest('.version'));
+  });
   element.addEventListener('focusout', (event) => { if (!element.contains(event.relatedTarget)) point(null); });
 
   const signs = {
@@ -214,6 +221,7 @@ export function createVersionList(onPick, onPoint) {
     } else if (event.key === 'Enter') onPick(row.dataset.sha, false);
     else if (event.key === ' ') onPick(row.dataset.sha, true);
     else return;
+    isKeyed = true;
     event.preventDefault();
   });
 
@@ -230,6 +238,7 @@ export function createVersionList(onPick, onPoint) {
 
     setSelected,
     pointAtNone: () => point(null),
+    pointAtFocus,
     pointAgain, // when there is more to tell about a version
 
     setSizes(list) {

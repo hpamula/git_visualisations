@@ -17,11 +17,15 @@ export const button = (text, onclick, attributes = {}) =>
 export const slashed = (items) => items.flatMap((item, index) =>
   index ? [el('span', { class: 'slash', 'aria-hidden': 'true' }, '/'), item] : [item]);
 
-// A row of plain captions, one of them picked. `options` is [[value, caption], ...].
+// A row of plain captions, one of them picked. `options` is [[value, caption], ...]. A click on the picked one does
+// nothing.
 export function choice(label, options, onPick) {
-  const buttons = new Map(options.map(([value, caption]) => [value, button(caption, () => onPick(value))]));
+  let current;
+  const buttons = new Map(options.map(([value, caption]) => (
+    [value, button(caption, () => { if (value !== current) onPick(value); })])));
   const element = el('div', { class: 'choice', role: 'group', 'aria-label': label }, ...slashed([...buttons.values()]));
   const set = (picked) => {
+    current = picked;
     for (const [value, item] of buttons) item.setAttribute('aria-pressed', String(value === picked));
   };
   return { element, set };

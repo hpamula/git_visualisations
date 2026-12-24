@@ -48,10 +48,10 @@ function totalSize(sides) {
 }
 
 // `onDisplay` is told about every change of the view, the scale and the height of bars, `onPoint` when the
-// pointer or a key comes to a file. `onFiles` gets { picked, pointed }, the paths of files whose commits are of
-// interest, after every change. `historyOf` gives the history of a repository up to a commit, null without it;
-// then `isHistoryComing` tells whether to wait for it.
-export function createView(element, { onDisplay, onPoint, onFiles, historyOf, isHistoryComing }) {
+// pointer or a key comes to a file, `onLeave` when the pointer goes away and no file stays pointed at. `onFiles`
+// gets { picked, pointed }, the paths of files whose commits are of interest, after every change. `historyOf` gives
+// the history of a repository up to a commit, null without it; then `isHistoryComing` tells whether to wait for it.
+export function createView(element, { onDisplay, onPoint, onLeave, onFiles, historyOf, isHistoryComing }) {
   let shown = null; // { files, sides, kind } on the screen, see show()
   let next = null; // the sides to be shown when their histories come, see showNext()
   let order = 'directories'; // of the list on the screen
@@ -302,6 +302,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   // browser reports that too; until the pointer itself moves, it does not count.
 
   let byKeys = false;
+  let isKeyed = false; // the focus came with a key, or keys were used since the pointer was last pressed
   const pointFrom = (event) => pointAt(rows.indexOf(event.target.closest('.file')));
   list.addEventListener('pointerover', (event) => { if (!byKeys) pointFrom(event); });
   list.addEventListener('pointermove', (event) => {
@@ -310,18 +311,25 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   });
   list.addEventListener('pointerdown', (event) => {
     byKeys = false;
+    isKeyed = false;
     pointFrom(event);
   });
   list.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
   list.addEventListener('pointerleave', (event) => {
     setSpare(0);
-    if (event.pointerType !== 'touch') point(-1); // a lifted finger also leaves; the name it asked for stays
+    if (event.pointerType === 'touch') return; // a lifted finger also leaves; the name it asked for stays
+    byKeys = isKeyed && document.activeElement === list;
+    if (byKeys) return;
+    point(-1);
+    onLeave();
   });
 
   // With the keyboard, the lit square shows where the focus is, so some file always has it.
   const firstInSight = () => Math.min(Math.ceil(list.scrollTop / step()), files.length - 1);
-  list.addEventListener('focus', (event) => {
-    if (pointed >= 0 || !list.matches(':focus-visible') || selection.element.contains(event.relatedTarget)) return;
+  list.addEventListener('focus', () => {
+    if (!list.matches(':focus-visible')) return;
+    isKeyed = true;
+    if (pointed >= 0) return;
     byKeys = true;
     pointAt(firstInSight());
   });
@@ -339,6 +347,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     if (!files.length || event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
+      isKeyed = true;
       if (event.repeat || pointed < 0) return;
       pick(pointed);
       reveal(pointed); // the field may have covered it
@@ -350,6 +359,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     };
     if (!Object.hasOwn(steps, event.key)) return;
     event.preventDefault();
+    isKeyed = true;
     const isJump = event.key === 'Home' || event.key === 'End';
     const target = pointed < 0 && !isJump ? firstInSight() : // the first arrow points at the top of what is seen
       pointed + steps[event.key];

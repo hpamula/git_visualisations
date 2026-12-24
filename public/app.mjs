@@ -58,6 +58,7 @@ panel.append(
 const view = createView(document.getElementById('view'), {
   onDisplay: versionList.setDisplay,
   onPoint: versionList.pointAtNone,
+  onLeave: versionList.pointAtFocus,
   onFiles(paths) {
     filesOfInterest = paths;
     markVersions();
