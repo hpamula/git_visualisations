@@ -393,6 +393,73 @@ together('selection', () => {
     }
   });
 
+  test('the field does not change the lengths of bars', async (t) => {
+    const files = Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`${i}.txt`, 1000 + i])); // just fit without the field
+    const { page } = await shared.open(t, {
+      address: '#repo=meadow',
+      prepare: (server) => { server.failRefresh = true; server.repos.get('meadow').commit('Many', files); },
+    });
+    await waitForFiles(page, 'Many');
+    const look = () => page.locator('.files').evaluate((list) => ({
+      width: list.querySelectorAll('.part')[5].getBoundingClientRect().width, scrolls: list.scrollHeight > list.clientHeight,
+    }));
+    const { width, scrolls } = await look();
+    assert.equal(scrolls, false);
+    await clickRow(page, 5);
+    await page.waitForTimeout(50); // the observer of the size runs with the next frame
+    assert.deepEqual(await look(), { width, scrolls: true });
+  });
+
+  test('the field never brings a button under the pointer', async (t) => {
+    const { page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    await clickRow(page, 3);
+    const buttons = [copyButton(page), clearButton(page)];
+    const boxes = () => Promise.all(buttons.map((button) => button.boundingBox()));
+    const places = await boxes();
+    for (const index of [4, 5, 6]) await clickRow(page, index);
+    assert.deepEqual(await boxes(), places, 'the buttons stay where they are when the field grows');
+    // A double click on a file, in the place that the field takes after the first half of it.
+    for (const { x, y, width, height } of places) {
+      await clearButton(page).click();
+      await check(page, [], null);
+      await page.mouse.dblclick(x + width / 2, y + height / 2);
+      assert.equal((await lines(page))?.length, 1);
+      assert.equal(await remark(page), '', 'not copied');
+    }
+  });
+
+  test('a long line alone is not covered by the scrollbar', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t, { width: 900 });
+    for (const name of [HOSTILE.long, 'README.md', 'empty.txt']) {
+      await clickRow(page, indexOf(name));
+      const [seen, all] = await field(page).evaluate((area) => [area.clientHeight, area.scrollHeight]);
+      const count = (await lines(page)).length;
+      assert.equal(Math.floor(seen / LINE), count, `${seen} px for ${count} lines`);
+      assert.equal(all, seen, 'nothing to scroll');
+    }
+  });
+
+  test('in a low window the field leaves room for the list', async (t) => {
+    const { page, files } = await openGarden(shared, t); // its longest name makes the header high
+    for (let index = 0; index < 10; index += 1) await clickRow(page, index);
+    for (const [width, height, room] of [[1440, 500, 60], [900, 400, 60], [1000, 400, 60], [1440, 300, 60], [700, 400, 30], [900, 300, 0]]) {
+      await page.setViewportSize({ width, height });
+      const size = `${width} × ${height} px`;
+      const { list, text, end } = await page.evaluate(() => ({
+        list: document.querySelector('.files').clientHeight,
+        text: document.querySelector('.selection textarea').clientHeight,
+        end: Math.max(...[...document.querySelectorAll('.selection, .selection *')].map((part) => part.getBoundingClientRect().bottom)),
+      }));
+      assert.ok(list >= room, `${size}: ${list} px of the list`);
+      assert.ok(text >= LINE, `${size}: ${text} px of the text`);
+      assert.ok(end <= height, `${size}: the field ends at ${end} px`);
+    }
+    await page.setViewportSize({ width: 700, height: 400 });
+    await clickRow(page, 0);
+    assert.equal((await lines(page)).length, Math.min(files.length, 10) - 1, 'a file can still be put back');
+  });
+
   test('up to eight files are seen at once, more of them scroll', async (t) => {
     const { mock, page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     const repo = mock.repos.get('landscape');

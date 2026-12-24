@@ -516,19 +516,24 @@ header {
   color: var(--muted);
 }
 
-/* The picked files. They take room from the end of the list, so the bars do not move under the pointer. */
+/* The picked files. They take room from the end of the list, so the bars do not move under the pointer. The
+   buttons are at the bottom, so they do not move either. In a low window the text gives way first, down to
+   one line. */
 .selection {
-  flex: none;
+  display: flex;
+  flex-direction: column-reverse;
+  flex: 0 1000 auto;
+  gap: 4px;
+  min-height: 71px;
   padding: 8px 12px 12px 0;
   border-top: 1px solid var(--muted);
 }
 
 .selection textarea {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
+  min-height: 0;
   padding: 0;
   border: 0;
+  overflow-x: scroll; /* always: one that appears later covers the last line */
   background-color: var(--bg);
   color: var(--fg);
   line-height: 18px;
@@ -536,9 +541,10 @@ header {
 }
 
 .files {
-  flex: 1;
+  flex: 1 1 60px;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable; /* a scrollbar that comes with the field would shorten the bars */
 }
 
 .files ul {
