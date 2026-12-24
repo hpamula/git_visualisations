@@ -1,8 +1,10 @@
 // The list of versions: one or two of them selected, moved through with the keyboard.
 import { el, followPresses, visible } from './dom.mjs';
-import { withMarks } from './marks.mjs';
+import { placeSquares, withMarks } from './marks.mjs';
 import { scales } from './scale.mjs';
 import { formatDate, formatSize, strings } from './strings.mjs';
+
+const SUBJECT = { top: 4, height: 18 }; // px, its line in a row with a name; as in style.css
 
 export const shortSha = (sha) => sha.slice(0, 8);
 
@@ -100,7 +102,7 @@ export function createVersionList(onPick, onPoint) {
   element.addEventListener('focusin', (event) => point(event.target.closest('.version')));
   element.addEventListener('focusout', () => point(null));
 
-  // Commits that changed the files of interest stay as they are, all others step back.
+  // Bars of commits that changed the files of interest turn white.
   function showTouching() {
     const places = [];
     [...rows].forEach(([sha, row], index) => {
@@ -108,7 +110,6 @@ export function createVersionList(onPick, onPoint) {
       row.classList.toggle('touched', isTouching);
       if (isTouching) places.push(index / rows.size);
     });
-    element.classList.toggle('marking', touching !== null);
     marked.show(places);
   }
 
@@ -230,6 +231,8 @@ export function createVersionList(onPick, onPoint) {
       if (view !== display.view) point(null);
       element.dataset.view = display.view;
       element.style.setProperty('--row', `${display.height}px`);
+      if (display.view === 'bars') placeSquares(element, display.height - 1);
+      else placeSquares(element, SUBJECT.height, SUBJECT.top);
       const anchor = held ?? first;
       if (anchor) element.scrollTop = anchor.offsetTop - offset;
       if (!held) chosen?.scrollIntoView({ block: 'nearest' });

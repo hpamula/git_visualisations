@@ -282,39 +282,67 @@ input[type='range']::-moz-range-thumb {
   content-visibility: auto;
   contain-intrinsic-height: auto 48px;
   position: relative;
-  padding: 4px 8px 5px 34px;
+  padding: 4px 8px 5px 36px;
   cursor: pointer;
   user-select: none;
 }
 
-.version:focus-visible {
-  outline-offset: -2px;
+/* Two squares before every row of both lists, see placeSquares(). The first one shows what is picked, the second one what
+   is pointed at, also with keys, so a row needs no other sign of the focus. */
+.file::before,
+.file::after,
+.check::before,
+.check::after {
+  content: '';
+  position: absolute;
+  top: var(--lit-top);
+  left: calc(var(--edge) + var(--lit-left));
+  width: var(--lit-width);
+  height: var(--lit-height);
+  background-color: var(--fg);
 }
 
-/* The whole left strip of a row is the check box; only the square is drawn. */
+.file:not(.picked)::before,
+.version:not([aria-selected='true']) .check:not(:hover)::before {
+  top: var(--dot-top);
+  left: calc(var(--edge) + var(--dot-left));
+  width: var(--dot-width);
+  height: var(--dot-height);
+  background-color: var(--muted);
+}
+
+.version:not([aria-selected='true']) .check:hover::before {
+  background-color: var(--muted);
+}
+
+.file::after,
+.check::after {
+  left: calc(var(--edge) + 11px);
+}
+
+.file:not(#pointed)::after,
+.version:not(.aimed) .check::after {
+  display: none;
+}
+
+.files {
+  --edge: 0px;
+}
+
+.versions {
+  --edge: 12px;
+}
+
+.files:focus-visible,
+.version:focus-visible {
+  outline: none;
+}
+
+/* A click on the whole strip with the squares adds a version to a comparison. */
 .check {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 34px;
-}
-
-.check::before {
-  content: '';
-  position: absolute;
-  top: 7px;
-  left: 12px;
-  width: 12px;
-  height: 12px;
-  border: 1px solid var(--muted);
-}
-
-.check:hover::before {
-  border-color: var(--accent);
-}
-
-.version[aria-selected='true'] .check::before {
-  border-color: var(--accent);
-  background-color: var(--accent);
+  width: 36px;
 }
 
 .version[aria-selected='true'] .subject {
@@ -356,7 +384,7 @@ input[type='range']::-moz-range-thumb {
 .versions[data-view='bars'] .version {
   contain-intrinsic-height: calc(var(--row) - 1px);
   height: var(--row);
-  padding: 0 8px 1px 34px;
+  padding: 0 8px 1px 36px;
 }
 
 .versions[data-view='bars'] .subject,
@@ -369,32 +397,8 @@ input[type='range']::-moz-range-thumb {
   margin-top: 0;
 }
 
-.versions[data-view='bars'] .check::before {
-  inset: 0 auto 1px 16px;
-  width: 3px;
-  height: min(3px, var(--row) - 1px);
-  margin-block: auto;
-  border: 0;
-  background-color: var(--muted);
-}
-
-.versions[data-view='bars'] .check:hover::before,
-.versions[data-view='bars'] .version[aria-selected='true'] .check::before {
-  left: 12px;
-  width: 12px;
-  height: calc(var(--row) - 1px);
-  background-color: var(--accent);
-}
-
-.versions[data-view='bars'] .version:focus-visible {
-  outline: none;
-}
-
+.version.touched .part,
 .version.aimed .part {
-  background-color: var(--fg);
-}
-
-.versions[data-view='bars'] .version:focus-visible .check::before {
   background-color: var(--fg);
 }
 
@@ -749,20 +753,13 @@ header {
 }
 
 .names .file {
-  --start: 16px; /* where frames begin */
-  --middle: 9px; /* of their height */
+  --start: 24px; /* where frames begin */
   width: calc(100% - var(--start));
 }
 
 .file {
   position: relative;
-  display: flex;
   padding-left: var(--start);
-}
-
-/* A picked file: a line from the left edge to its first bar. */
-.picked {
-  background: linear-gradient(var(--muted), var(--muted)) 0 calc(var(--middle) + var(--line, 0) * var(--slot)) / var(--start) 1px no-repeat;
 }
 
 .names .file {
@@ -779,48 +776,6 @@ header {
 .bars .file {
   height: var(--step);
   padding-bottom: 1px;
-}
-
-/* While something stands out, the rest steps back. */
-.marking .version:not(.touched) .part {
-  align-self: center;
-  height: max(1px, 40%);
-}
-
-.names.marking .file:not(.touched) .part,
-.names.marking .file:not(.touched) .part::after {
-  background-color: var(--muted);
-}
-
-.names.marking .file:not(.touched) .name,
-.marking .version:not(.touched) .subject {
-  color: var(--muted);
-}
-
-#pointed .rate::after,
-.picked .rate::after {
-  background-color: var(--fg);
-}
-
-/* The row that is pointed at, and those that are picked. The line at the start shows also a file or a version that has
-   no bar. */
-#pointed::before,
-.bars .picked::before,
-.version.aimed .total::before {
-  content: '';
-  flex: none;
-  width: 1px;
-  margin-right: -1px;
-  background-color: var(--fg);
-}
-
-/* A row that is both: a line from the bar to the right edge. */
-#pointed.picked::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  margin-top: calc(var(--middle) + var(--line, 0) * var(--slot));
-  background-color: var(--muted);
 }
 
 /* Around a name, a bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would
@@ -842,20 +797,19 @@ header {
 }
 
 .file .part {
-  --height: calc(var(--span, 1) * var(--slot) - var(--between));
+  --height: calc(var(--span, 1) * (var(--slot) - var(--between)));
   position: absolute;
   top: calc(var(--at, 0) * var(--slot));
   left: var(--start);
   height: max(1px, var(--height));
 }
 
-.bars.marking .file:not(.touched) .part {
-  height: max(1px, var(--height) * 0.4);
-  margin-top: calc(var(--height) * 0.3);
+/* A frame around two lines goes also around what is between them. */
+.names .file .part {
+  --height: calc(var(--span, 1) * var(--slot) - var(--between));
 }
 
-.names .part::before,
-.rate::before {
+.names .part::before {
   content: '';
   position: absolute;
   inset: 1px;
@@ -864,8 +818,7 @@ header {
 
 /* The right wall again, over the hole: rounded to whole pixels, a hole narrower than half a pixel would
    cover it. */
-.names .part::after,
-.rate::after {
+.names .part::after {
   content: '';
   position: absolute;
   inset: 0 0 0 max(0px, 100% - 1px);
@@ -912,8 +865,9 @@ header {
 }
 
 #pointed .part,
-.picked .part,
-.names .picked .part::after {
+#pointed .part::after,
+.touched .part,
+.file.touched .part::after {
   background-color: var(--fg);
 }
 
@@ -932,12 +886,6 @@ header {
 .directory,
 .base {
   unicode-bidi: isolate;
-}
-
-/* A frame may be too thin to be seen, so the name is marked too. */
-.picked .base {
-  background-color: var(--fg);
-  color: var(--bg);
 }
 
 .directory,

@@ -82,7 +82,7 @@ export const strings = {
 
   shortcuts: 'skróty',
   shortcutGroups: [
-    { name: 'pliki, w widoku pasków', keys: [
+    { name: 'pliki', keys: [
       ['↑ ↓', 'poprzedni, następny plik'],
       ['PgUp PgDn', 'o ekran w górę, w dół'],
       ['Home End', 'pierwszy, ostatni plik'],
@@ -132,8 +132,8 @@ export const strings = {
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
   scope: 'zakres',
   scopes: { changes: 'różnice', all: 'wszystkie' },
-  view: 'widok',
-  views: { bars: 'paski', names: 'nazwy' },
+  view: 'opisy',
+  views: { names: 'tak', bars: 'nie' },
   order: 'kolejność',
   orders: { directories: 'foldery', size: 'największe', frequency: 'często zmieniane' },
   scale: 'skala',
