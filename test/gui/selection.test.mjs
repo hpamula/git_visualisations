@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HOSTILE } from '../support/mock-server.mjs';
 import {
-  headerHeight, openGarden, openGardenComparison, pickOption, rowPlace, setUp, title, together, versions, waitForFiles,
+  headerHeight, openGarden, openGardenComparison, pickOption, readPixels, rowPlace, setUp, title, together, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -166,6 +166,38 @@ together('selection', () => {
     await page.locator('.files').evaluate((list) => { list.scrollLeft = 1e6; });
     await clickRow(page, indexOf('README.md'), { height: NAMES });
     await check(page, [indexOf('README.md')], ['README.md  1000 B']);
+  });
+
+  test('names: every picked file is marked, also without a visible frame', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t, { view: 'names' });
+    await pickOption(page, 'liniowa');
+    for (const name of ['empty.txt', 'not-downloaded.bin', 'src/a/b/c/deep.mjs', 'README.md']) {
+      // The part of the name's place that has the colour of texts; letters alone take little of it.
+      const share = async () => {
+        await page.mouse.move(100, 500);
+        const { x, y, width, height } = await page.locator('.base').nth(indexOf(name)).boundingBox();
+        const { pixels } = await readPixels(page, { x: Math.ceil(x), y: Math.ceil(y) + 1, width: Math.floor(width) - 1, height: Math.floor(height) - 2 });
+        return pixels.filter((pixel) => pixel === 0xe8e8e8).length / pixels.length;
+      };
+      const before = await share();
+      await clickRow(page, indexOf(name), { height: NAMES });
+      const after = await share();
+      assert.ok(before < 0.2 && after > 0.4, `${name}: ${before} → ${after}`);
+    }
+  });
+
+  test('a picked bar that is pointed at differs from one that is only picked', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t);
+    for (const name of ['README.md', 'empty.txt']) {
+      const look = async () => {
+        const { x, y, right } = await rowPlace(page, indexOf(name));
+        return [...(await readPixels(page, { x, y: y - 3, width: right + 2 - x, height: 6 })).pixels].join();
+      };
+      await clickRow(page, indexOf(name));
+      const both = await look();
+      await page.mouse.move(100, 500);
+      assert.notEqual(await look(), both, name);
+    }
   });
 
   test('Enter and Space pick the file pointed at', async (t) => {
