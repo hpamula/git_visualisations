@@ -69,7 +69,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
   let loading = false;
 
   const what = el('div', { class: 'what' });
-  const status = el('span', { class: 'status', role: 'status' });
+  const status = el('span', { class: 'status', role: 'status', 'data-room': strings.loading });
   const scopeChoice = choice(strings.scope, Object.entries(strings.scopes), (value) => {
     scopes[shown.kind] = value;
     showFiles();

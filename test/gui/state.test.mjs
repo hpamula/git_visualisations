@@ -123,6 +123,26 @@ together('marks and texts', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('„wczytuję…” next to a subject does not move the list', async (t) => {
+    const { page } = await open(t, { address: '#repo=long', prepare: (server) => {
+      const repo = new FakeRepo('long');
+      server.repos.set('long', repo);
+      for (let length = 40; length <= 90; length += 5) repo.commit('Change of some words '.repeat(5).slice(0, length), { 'a.txt': length });
+    } });
+    await waitForFiles(page, /./);
+    const top = () => page.locator('.files').evaluate((list) => list.getBoundingClientRect().top);
+    const count = await versions(page).count();
+    for (let index = 1; index < count; index += 1) {
+      const before = await top();
+      const release = await hold(page, '**/files/*');
+      await versions(page).nth(index).click();
+      assert.equal(await status(page), 'wczytuję…');
+      assert.equal(await top(), before, `after version ${index - 1}`);
+      await release();
+      await waitForFiles(page, /./);
+    }
+  });
+
   test('a file that changed once in a thousand commits did change', () => {
     assert.equal(strings.rate([{ group: 1, changed: 1, existed: 5000 }]), 'zmieniany w poniżej 0.1% commitów (1 z 5000)');
     assert.equal(strings.rate([{ group: 1, changed: 0, existed: 5000 }]), 'zmieniany w 0% commitów (0 z 5000)');
