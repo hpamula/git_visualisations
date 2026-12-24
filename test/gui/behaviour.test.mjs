@@ -105,10 +105,11 @@ together('behaviour', () => {
   test('a comparison that failed is asked for again even without the remote', async (t) => {
     const { mock, page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; } });
     await waitForFiles(page, 'Hostile');
-    mock.fail('/compare/', 500, 'internal');
+    const [,, older] = shasOf(mock, 'garden');
+    mock.fail(`/files/${older}`, 500, 'internal'); // one of the two is enough
     await versions(page).nth(2).locator('.check').click();
     await title(page).getByText('błąd serwera').waitFor();
-    mock.fail('/compare/');
+    mock.fail(`/files/${older}`);
     await page.getByText('odśwież', { exact: true }).click();
     await waitForFiles(page, '→');
   });
@@ -147,7 +148,7 @@ together('behaviour', () => {
         return { kind: `${element.tagName} ${element.type ?? ''} ${element.className}`, outline: getComputedStyle(element).outline };
       });
       if (kind.startsWith('BODY')) break;
-      seen.add(kind.trim().replace(' aimed', ''));
+      seen.add(kind.trim().replace(/ (aimed|touched)/g, ''));
       if (view === 'bars' && kind.startsWith('DIV  version')) await checkFocusedBar(page, { hasBar: false });
       else assert.match(outline, /rgb\(77, 163, 255\) solid 2px/, kind);
     }
@@ -162,7 +163,7 @@ together('behaviour', () => {
     await waitForFiles(page, subjectOf(mock, 'landscape', head));
     assert.deepEqual(await selectedShas(page), [head]);
     assert.equal(await hash(page), '#repo=landscape', 'the newest version is not in the address');
-    assert.deepEqual(await page.locator('.repos button').allInnerTexts(), ['landscape', 'garden', 'meadow']);
+    assert.deepEqual(await page.locator('.repos button').allInnerTexts(), ['landscape', '1', '2', 'garden', '1', '2', 'meadow', '1', '2']);
     assert.equal(await versions(page).count(), 2000);
   });
 
@@ -439,12 +440,13 @@ together('behaviour', () => {
     await waitForFiles(page, '→');
     await page.getByText('wszystkie', { exact: true }).click();
     // Some sizes are missing, so the comparison is asked for again after a refresh.
-    const again = page.waitForResponse('**/compare/**');
+    const asked = mock.requests.length;
+    const again = page.waitForResponse('**/files/**');
     await page.getByText('odśwież', { exact: true }).evaluate((button) => button.click());
     await again;
     await page.waitForTimeout(200);
     await waitForFiles(page, '→');
-    assert.ok(mock.requests.filter((request) => request.includes('/compare/')).length >= 2);
+    assert.equal(mock.requests.slice(asked).filter((request) => request.includes('/files/')).length, 2, 'both versions');
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'wszystkie');
   });
 

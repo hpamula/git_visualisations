@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { hexToHsl, hslToHex, parseHex } from '../../public/colors.mjs';
 import { visible, visiblePath } from '../../public/dom.mjs';
-import { largest, orders, parts, scales, unit } from '../../public/scale.mjs';
+import { largest, orders, scales, unit } from '../../public/scale.mjs';
 import { errorText, formatDate, formatSize, sizeText, strings } from '../../public/strings.mjs';
 import { pick } from '../../public/versions.mjs';
 import { comparePaths, startMock } from '../support/mock-server.mjs';
@@ -35,36 +35,31 @@ test('both scales start at zero and give the largest file the whole width', () =
   assert.ok(Math.abs(step - 1 / 20) < 1e-12, 'every doubling adds the same length');
 });
 
-test('the bar of a file in one version and in a comparison', () => {
-  assert.deepEqual(parts({ size: 10 }, 'ext5'), [{ role: 'ext5', from: 0, to: 10 }]);
-  assert.equal(parts({ size: null }), null);
-  const compare = (status, fromSize, toSize) => parts({ status, fromSize, toSize }, 'ext2');
-  assert.deepEqual(compare('added', null, 5), [{ role: 'added', from: 0, to: 5 }]);
-  assert.deepEqual(compare('removed', 5, null), [{ role: 'removed', from: 0, to: 5 }]);
-  assert.deepEqual(compare('same', 5, 5), [{ role: 'ext2', from: 0, to: 5 }]);
-  assert.deepEqual(compare('changed', 5, 5), [{ role: 'ext2', from: 0, to: 5 }]);
-  assert.deepEqual(compare('changed', 5, 8), [{ role: 'ext2', from: 0, to: 5 }, { role: 'added', from: 5, to: 8 }]);
-  assert.deepEqual(compare('changed', 8, 5), [{ role: 'ext2', from: 0, to: 5 }, { role: 'removed', from: 5, to: 8 }]);
-  for (const unknown of [compare('added', null, null), compare('changed', null, 5), compare('changed', 5, null)]) {
-    assert.equal(unknown, null);
-  }
+// A file of a comparison, with its sizes in group 1 and in group 2.
+const compared = (path, status, older, newer) => ({
+  path, status, copies: [...older.map((size) => ({ group: 1, size })), ...newer.map((size) => ({ group: 2, size }))],
+});
+
+test('the largest size among the files', () => {
   assert.equal(largest([{ size: 3 }, { size: null }, { size: 9 }]), 9);
   assert.equal(largest([{ size: null }]), null);
-  assert.equal(largest([{ status: 'changed', fromSize: 20, toSize: 3 }]), 20);
+  assert.equal(largest([]), null);
+  assert.equal(largest([compared('a', 'changed', [20], [3]), compared('b', 'added', [], [7, 21])]), 21);
 });
 
 test('files by size: the longest bar first, equal ones as they were, unknown ones last', () => {
   const names = (order, files) => orders[order](files.map(([path, ...rest]) => (
-    rest.length === 1 ? { path, size: rest[0] } : { path, status: rest[0], fromSize: rest[1], toSize: rest[2] }))).map(({ path }) => path).join('');
+    rest.length === 1 ? { path, size: rest[0] } : compared(path, ...rest)))).map(({ path }) => path).join('');
   const version = [['a', 5], ['b', null], ['c', 0], ['d', 700], ['e', 5], ['f', null], ['g', 1024], ['h', 5]];
   assert.equal(names('directories', version), 'abcdefgh');
   assert.equal(names('size', version), 'gdaehcbf');
 
-  // In a comparison the greater of two sizes counts, whatever happened to the file.
+  // In a comparison the largest of all copies counts, whatever happened to the file.
   assert.equal(names('size', [
-    ['a', 'same', 40, 40], ['b', 'changed', 10, 90], ['c', 'changed', 95, 1], ['d', 'added', null, 92], ['e', 'removed', 91, null],
-    ['f', 'changed', 40, 40], ['g', 'changed', null, 5000], ['h', 'changed', 5000, null], ['i', 'added', null, null], ['j', 'same', 0, 0],
-  ]), 'cdebafjghi');
+    ['a', 'same', [40], [40]], ['b', 'changed', [10], [90]], ['c', 'changed', [95], [1]], ['d', 'added', [], [92]],
+    ['e', 'removed', [91], []], ['f', 'changed', [40], [40]], ['g', 'changed', [null], [5000]], ['h', 'changed', [5000], [null]],
+    ['i', 'added', [], [null]], ['j', 'same', [0], [0]], ['k', 'changed', [1, 93], [2]],
+  ]), 'ckdebafjghi');
 
   assert.equal(names('size', []), '');
   const files = Object.freeze([{ path: 'a', size: 1 }, { path: 'b', size: 2 }]);
@@ -107,11 +102,24 @@ test('bars with an indent share one unit', () => {
 test('the sizes next to a name', () => {
   assert.equal(sizeText({ size: 2048 }), '2.0 KB');
   assert.equal(sizeText({ size: null }), 'brak treści');
-  assert.equal(sizeText({ status: 'added', fromSize: null, toSize: 5 }), '5 B');
-  assert.equal(sizeText({ status: 'removed', fromSize: 5, toSize: null }), '5 B');
-  assert.equal(sizeText({ status: 'same', fromSize: 5, toSize: 5 }), '5 B');
-  assert.equal(sizeText({ status: 'changed', fromSize: 5, toSize: 5 }), '5 B → 5 B');
-  assert.equal(sizeText({ status: 'changed', fromSize: null, toSize: 1024 }), 'brak treści → 1.0 KB');
+  assert.equal(sizeText(compared('a', 'added', [], [5])), '5 B');
+  assert.equal(sizeText(compared('a', 'removed', [5], [])), '5 B');
+  assert.equal(sizeText(compared('a', 'same', [5], [5])), '5 B, identyczny');
+  assert.equal(sizeText(compared('a', 'same', [null], [null])), 'brak treści, identyczny');
+  assert.equal(sizeText(compared('a', 'changed', [5], [5])), '5 B → 5 B');
+  assert.equal(sizeText(compared('a', 'changed', [null], [1024])), 'brak treści → 1.0 KB');
+  // Copies in many repositories: the name goes with those that share their group.
+  assert.equal(sizeText({ status: 'changed', copies: [
+    { group: 1, size: 5 }, { group: 2, size: 6, name: 'north' }, { group: 2, size: null, name: 'south' },
+  ] }), '5 B → 6 B north + brak treści south');
+  assert.equal(sizeText({ status: 'added', copies: [{ group: 2, size: 1, name: 'north' }, { group: 2, size: 2, name: 'south' }] }), '1 B north + 2 B south');
+});
+
+test('how often a file changes, in words', () => {
+  assert.equal(strings.rate([{ group: 1, changed: 1, existed: 3 }]), 'zmieniany w 33.3% commitów (1 z 3)');
+  assert.equal(strings.rate([{ group: 1, changed: 1, existed: 4 }, { group: 2, changed: 0, existed: 0 }]), 'zmieniany w 25% → 0% commitów (1 z 4 → 0 z 0)');
+  assert.equal(strings.rate([{ group: 2, changed: 2, existed: 4 }, { group: 2, changed: 3, existed: 3000 }]), 'zmieniany w 50% + 0.1% commitów (2 z 4 + 3 z 3000)');
+  assert.deepEqual([1, 3, 5].map(strings.touchedFiles), ['1 zmieniony plik', '3 zmienione pliki', '5 zmienionych plików']);
 });
 
 test('picking versions', () => {
@@ -161,6 +169,8 @@ test('the palette is the only place with colours, and there are no pop-ups', asy
     let text = await readFile(new URL(name, directory), 'utf8');
     if (name === 'style.css') {
       text = text.replace(/\/\* The palette:.*?\/\* End of the palette\. \*\//s, () => { palettes += 1; return ''; });
+      // A line of one colour: a gradient from the colour to itself.
+      text = text.replace(/linear-gradient\((var\(--[\w-]+\)), \1\) 0 calc\([^;]*\) \/ var\(--start\) 1px no-repeat;/g, '$1;');
       for (const [, property, value] of text.matchAll(/([\w-]*(?:color|background|border|outline|shadow|text-decoration)[\w-]*):\s*([^;{}]+);/g)) {
         const rest = value.replace(/var\(--(?:(?:dark|light)-)?(?:bg|fg|muted|accent|ext[2-5]|added|removed)\)/g, '')
           .replace(/(?<![\w-])(?:0|-?\d+px|solid|inset|none|underline|wavy|collapse|light|dark|border-box)\b/g, '').trim();

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, openGardenComparison, pickOption, readPixels, rowPlace, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+  openGarden, openGardenComparison, pickOption, pointAtNothing, readPixels, rowPlace, setUp, together, THEMES, versions, waitForFiles,
+  WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -68,9 +69,9 @@ together('palette', () => {
         await versions(page).nth(250).locator('.check').click();
         await waitForFiles(page, '→');
         await page.keyboard.press('ArrowDown'); // focus on a row
-        await check('comparison, names', [bg, ...extensions, added, removed], palette[theme]);
+        await check('comparison, names', [bg, fg, muted, added, removed], palette[theme]);
         await pickOption(page, 'paski');
-        await check('comparison', [bg, ...extensions, added, removed], palette[theme]);
+        await check('comparison', [bg, muted, added, removed], palette[theme]);
 
         // The settings also show the colours of the other theme, in their swatches.
         const both = [...palette.dark, ...palette.light];
@@ -95,15 +96,15 @@ together('palette', () => {
           assert.deepEqual(colours.filter((colour) => !palette[theme].includes(colour)), [], state);
           for (const colour of expected) assert.ok(colours.includes(colour), `${state}: ${colour} is missing`);
         };
-        // Ten files, one with a very long name: the field scrolls both ways.
-        await page.locator('.file').evaluateAll((rows) => rows.slice(0, 10).forEach((row) => row.click()));
+        // Eleven files, one with a very long name: the field scrolls both ways.
+        await page.locator('.file').evaluateAll((rows) => rows.slice(0, 11).forEach((row) => row.click()));
         const field = page.locator('.selection textarea');
         assert.ok(await field.evaluate((area) => area.scrollWidth > area.clientWidth && area.scrollHeight > area.clientHeight));
         await check('bars', [bg, fg, muted]);
         const parts = () => page.locator('.file').evaluateAll((rows) => rows.map((row) => (
           [...row.querySelectorAll('.part')].flatMap((part) => ['', '::after'].map((box) => getComputedStyle(part, box).backgroundColor)))));
         (await parts()).forEach(([colour], index) => {
-          if (files[index].size !== null) assert.equal(colour === rgb(fg), index < 10, files[index].path);
+          if (files[index].size !== null) assert.equal(colour === rgb(fg), index < 11, files[index].path);
         });
 
         const style = await field.evaluate((area) => {
@@ -122,31 +123,36 @@ together('palette', () => {
         await pickOption(page, 'nazwy');
         await check('names', [bg, fg, muted]);
         (await parts()).forEach((colours, index) => {
-          for (const colour of colours) assert.equal(colour === rgb(fg), index < 10, `${files[index].path}: the frame and its right wall`);
+          for (const colour of colours) assert.equal(colour === rgb(fg), index < 11, `${files[index].path}: the frame and its right wall`);
         });
       });
     }
 
     test(`picked rows on the screen: ${theme}`, async (t) => {
-      const { page, indexOf } = await openGardenComparison(shared, t, { theme });
+      const { page, files, indexOf } = await openGardenComparison(shared, t, { theme });
       const names = ['grows.txt', 'empty.txt', 'README.md']; // a difference, no bar, no change
       for (const name of names) {
         const { x, y } = await rowPlace(page, indexOf(name));
         await page.mouse.click(x + 300, y);
       }
-      await page.mouse.move(100, 500);
+      await pointAtNothing(page);
       const { x, y } = await page.locator('.files').boundingBox();
-      const { width, pixels } = await readPixels(page, { x, y, width: 1000, height: 18 * 6 });
-      const [bg, fg] = DEFAULTS[theme];
-      const row = (name, line) => Array.from({ length: 1000 }, (_, column) => `#${pixels[(indexOf(name) * 6 + line) * width + column].toString(16).padStart(6, '0')}`);
-      const line = [fg, ...Array(9).fill(bg)];
-      assert.deepEqual(row('empty.txt', 2).slice(0, 10), line, 'a line stands for a file without a bar');
-      assert.deepEqual(row('README.md', 0).slice(0, 10), line);
-      assert.equal(row('README.md', 2)[5], fg);
+      const step = 14;
+      const { width, pixels } = await readPixels(page, { x, y, width: 1000, height: files.length * step });
+      const [bg, fg, muted] = DEFAULTS[theme];
+      const row = (name, line) => Array.from({ length: 1000 }, (_, column) => `#${pixels[(indexOf(name) * step + line) * width + column].toString(16).padStart(6, '0')}`);
+      const room = (colour) => Array(16).fill(colour); // before all bars
+      const lead = room(muted); // a line leads to the picked file from the left edge, to the middle of its first bar
+      assert.deepEqual(row('empty.txt', 5).slice(0, 20), [...lead, fg, bg, bg, bg], 'a line stands for a file without a bar');
+      assert.deepEqual(row('README.md', 5).slice(0, 20), [...lead, fg, fg, fg, fg]);
+      assert.deepEqual(row('grows.txt', 2).slice(0, 20), [...lead, fg, fg, fg, fg]);
+      for (const [name, line, colour] of [['empty.txt', 2, bg], ['README.md', 2, fg], ['README.md', 10, fg], ['grows.txt', 5, bg], ['grows.txt', 6, fg]]) {
+        assert.deepEqual(row(name, line).slice(0, 20), [...room(bg), fg, ...Array(3).fill(colour)], `${name}, line ${line}`);
+      }
       const parts = await page.locator('.file').nth(indexOf('grows.txt')).locator('.part').count();
       assert.equal(parts, 2);
-      assert.deepEqual([...new Set(row('grows.txt', 2))].sort(), [bg, fg].sort(), 'both parts have the colour of texts');
-      assert.ok(!row('shrinks.txt', 2).includes(fg), 'others keep their colours');
+      for (const line of [2, 8]) assert.deepEqual([...new Set(row('grows.txt', line).slice(16))].sort(), [bg, fg].sort(), 'both bars have the colour of texts');
+      for (const line of [2, 5, 8]) assert.ok(!row('shrinks.txt', line).some((colour) => [fg, muted].includes(colour)), 'others keep their colours');
     });
 
     test(`the password form keeps to the palette: ${theme}`, async (t) => {
@@ -163,14 +169,16 @@ together('palette', () => {
     test(`colours of texts: ${theme}`, async (t) => {
       const { page } = await shared.open(t, { theme, view: 'names', address: '#repo=garden' });
       await waitForFiles(page, 'Hostile');
+      assert.equal(await page.locator('.unknown').evaluate((text) => getComputedStyle(text).color), rgb(DEFAULTS[theme][2]));
       await versions(page).nth(3).locator('.check').click();
       await waitForFiles(page, '→');
       await page.getByText('wszystkie', { exact: true }).click();
+      await pointAtNothing(page);
       const colours = Object.fromEntries(ROLES.map((role, index) => [role, rgb(DEFAULTS[theme][index])]));
       const expected = {
-        '.facts .added': 'added', '.facts .removed': 'removed', '.facts .changed': 'accent',
-        '.sign.added': 'added', '.sign.removed': 'removed', '.sign.changed': 'accent',
-        '.directory': 'muted', '.unknown': 'muted', '.base': 'fg', '.details': 'muted',
+        '.facts .added': 'added', '.facts .removed': 'removed', '.facts .changed': 'fg', '.legend > span': 'fg',
+        '.sign.added': 'added', '.sign.removed': 'removed', '.sign.changed': 'fg',
+        '.directory': 'muted', '.fact': 'muted', '.base': 'fg', '.details': 'muted',
         '.version[aria-selected=true] .subject': 'accent', '.version[aria-selected=false] .subject': 'fg',
         '.repos [aria-pressed=true]': 'accent', '.repos [aria-pressed=false]': 'muted',
       };
@@ -228,19 +236,19 @@ together('palette', () => {
     await field('akcent, .txt, motyw ciemny').fill('#ff00ff');
     assert.equal(await border(), 'rgb(125, 125, 125)');
 
-    await swatch('dodane, motyw ciemny').click();
+    await swatch('grupa 2, nowsze, motyw ciemny').click();
     assert.equal(await page.locator('input[type=range]').count(), 3);
-    await page.getByLabel('odcień: dodane, motyw ciemny').fill('0');
-    const reddish = await field('dodane, motyw ciemny').inputValue();
+    await page.getByLabel('odcień: grupa 2, nowsze, motyw ciemny').fill('0');
+    const reddish = await field('grupa 2, nowsze, motyw ciemny').inputValue();
     assert.match(reddish, /^#[0-9a-f]{6}$/);
     assert.equal(await root('--added'), reddish);
-    await page.getByLabel('jasność: dodane, motyw ciemny').fill('0');
+    await page.getByLabel('jasność: grupa 2, nowsze, motyw ciemny').fill('0');
     assert.equal(await root('--added'), '#000000');
-    await page.getByLabel('jasność: dodane, motyw ciemny').fill('60');
+    await page.getByLabel('jasność: grupa 2, nowsze, motyw ciemny').fill('60');
     assert.notEqual(await root('--added'), '#999999', 'hue and saturation survive black');
-    await field('dodane, motyw ciemny').fill('#0000ff');
-    assert.equal(await page.getByLabel('odcień: dodane, motyw ciemny').inputValue(), '240');
-    await swatch('dodane, motyw ciemny').click();
+    await field('grupa 2, nowsze, motyw ciemny').fill('#0000ff');
+    assert.equal(await page.getByLabel('odcień: grupa 2, nowsze, motyw ciemny').inputValue(), '240');
+    await swatch('grupa 2, nowsze, motyw ciemny').click();
     assert.equal(await page.locator('input[type=range]').count(), 0);
 
     await page.reload();
@@ -268,7 +276,7 @@ together('palette', () => {
     await waitForFiles(page, /./);
     await page.getByText('kolory', { exact: true }).click();
     assert.deepEqual(await page.locator('.color:not(.heading) > span').allInnerTexts(), ['tło', 'tekst', 'przygaszony',
-      'akcent, .txt', '.<b>', '.css', `.${long}`, 'rozszerzenie 5', 'dodane', 'usunięte']);
+      'akcent, .txt', '.<b>', '.css', `.${long}`, 'rozszerzenie 5', 'grupa 2, nowsze', 'grupa 1, starsze']);
     const columns = await page.locator('.color:not(.heading)').evaluateAll((rows) => rows.map((row) => row.lastChild.getBoundingClientRect().right));
     assert.deepEqual(new Set(columns), new Set([columns[0]]), 'a long extension does not push the fields away');
     const values = await page.locator('.color input').evaluateAll((inputs) => inputs.map((input) => input.value));

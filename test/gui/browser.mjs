@@ -1,7 +1,7 @@
 // Shared by the browser tests: one mock server and one browser per test file.
 import { after, before, describe } from 'node:test';
 import { chromium } from 'playwright';
-import { startMock } from '../support/mock-server.mjs';
+import { comparePaths, startMock } from '../support/mock-server.mjs';
 
 export const THEMES = ['dark', 'light'];
 export const WIDTHS = [1440, 900];
@@ -48,17 +48,31 @@ export function colorOf(path, ranking = ['txt', 'mjs', 'css', 'html', 'json']) {
   return ['accent', 'ext2', 'ext3', 'ext4', 'ext5'][ranking.indexOf(extension)] ?? 'muted';
 }
 
-// The parts of a file's bar in bytes: [{ role, from, to }], or null without a known size.
-export const inOneVersion = ({ path, size }) => (size === null ? null : [{ role: colorOf(path), from: 0, to: size }]);
-
-export function inComparison({ path, status, fromSize, toSize }) {
-  if (status === 'added') return toSize === null ? null : [{ role: 'added', from: 0, to: toSize }];
-  if (status === 'removed') return [{ role: 'removed', from: 0, to: fromSize }];
-  if (status === 'same') return [{ role: colorOf(path), from: 0, to: toSize }];
-  const [low, high] = [Math.min(fromSize, toSize), Math.max(fromSize, toSize)];
-  if (low === high) return [{ role: colorOf(path), from: 0, to: low }];
-  return [{ role: colorOf(path), from: 0, to: low }, { role: toSize > fromSize ? 'added' : 'removed', from: low, to: high }];
+// What is different in the files of two versions, worked out from their lists: [{ path, status, fromSize, toSize,
+// twin }]. A size is null when the file is not there or its size is unknown.
+export function comparison(repo, from, to) {
+  const [before, after] = [from, to].map((sha) => new Map(repo.files(sha).files.map((file) => [file.path, file])));
+  const sameContents = (files, { id, size }) => (size === 0 ? null : [...files.values()].find((file) => file.id === id)?.path ?? null);
+  return [...new Set([...before.keys(), ...after.keys()])].sort(comparePaths).map((path) => {
+    const [a, b] = [before.get(path), after.get(path)];
+    return {
+      path,
+      status: !a ? 'added' : !b ? 'removed' : a.id === b.id ? 'same' : 'changed',
+      fromSize: a?.size ?? null,
+      toSize: b?.size ?? null,
+      twin: a && b ? null : a ? sameContents(after, a) : sameContents(before, b),
+    };
+  });
 }
+
+// The bars of a file from the top: [{ role, size, at, span }]. `at` and `span` count the slots of its row, each
+// as high as the row of a file in one version. A file of unknown size has none.
+const known = (bars) => bars.filter(({ size }) => size !== null);
+export const inOneVersion = ({ path, size }) => known([{ role: colorOf(path), size, at: 0, span: 1 }]);
+
+export const inComparison = ({ status, fromSize, toSize }) => known(status === 'same'
+  ? [{ role: 'muted', size: toSize, at: 0, span: 2 }]
+  : [{ role: 'removed', size: fromSize, at: 0, span: 1 }, { role: 'added', size: toSize, at: 1, span: 1 }]);
 
 export const SCALES = {
   'log₂': (size, max) => Math.log2(size + 1) / Math.log2(max + 1),
@@ -101,15 +115,16 @@ export async function openGardenComparison(shared, t, options) {
   await waitForFiles(page, '→');
   await pickOption(page, 'wszystkie');
   const repo = mock.repos.get('garden');
-  const { files } = repo.compare(repo.commits[0].sha, repo.head);
+  const files = comparison(repo, repo.commits[0].sha, repo.head);
   return { ...opened, files, indexOf: (path) => files.findIndex((file) => file.path === path) };
 }
 
-// Where a row is on the screen; `height` is the distance from one row to the next, 24 px with names.
-export const rowPlace = (page, index, height = 6) => page.locator('.files').evaluate((list, [i, step]) => {
+// Where a row is on the screen: its left edge, its middle and its right edge.
+export const rowPlace = (page, index) => page.locator('.files').evaluate((list, i) => {
   const { left, top } = list.getBoundingClientRect();
+  const step = parseFloat(list.style.getPropertyValue('--step')); // from one row to the next
   return { x: left, y: top - list.scrollTop + (i + 0.5) * step, right: left + list.clientWidth - 2 };
-}, [index, height]);
+}, index);
 
 export const subjectOf = (mock, id, sha) => mock.repos.get(id).find(sha).subject;
 

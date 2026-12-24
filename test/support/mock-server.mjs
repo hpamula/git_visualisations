@@ -18,10 +18,14 @@ const TYPES = {
   '.mjs': 'text/javascript; charset=utf-8',
 };
 
-// ---- A tiny imitation of git: every commit holds its parent and its changes, { path: size | null };
-// a null size deletes the file. The content of a file is told apart by `revision`.
+// ---- A tiny imitation of git: every commit holds its parents and what it changed in the first of them,
+// { path: size | null }; a null size deletes the file. The contents of a file are other ones after every
+// change, unless `contents` names them, { path: name }: files with the same name are the same everywhere,
+// also in another repository.
 
-class FakeRepo {
+const hash = (text) => createHash('sha1').update(text).digest('hex');
+
+export class FakeRepo {
   constructor(id) {
     this.id = id;
     this.name = id;
@@ -32,10 +36,12 @@ class FakeRepo {
     this.time = Date.UTC(2024, 0, 8, 9, 0) / 1000;
   }
 
-  make(subject, changes, { parent = this.head, tags = [], branch = null, author = 'Ada Example', unknown = [] } = {}) {
-    const sha = createHash('sha1').update(`${this.id} ${this.commits.length + this.pending.length} ${subject}`).digest('hex');
+  make(subject, changes, {
+    parent = this.head, merged = null, tags = [], branch = null, author = 'Ada Example', unknown = [], contents = {},
+  } = {}) {
+    const sha = hash(`${this.id} ${this.commits.length + this.pending.length} ${subject}`);
     this.time += 4567;
-    return { sha, parent, subject, changes, tags, branch, author, unknown, time: this.time };
+    return { sha, parent, merged, subject, changes, tags, branch, author, unknown, contents, time: this.time };
   }
 
   commit(...args) {
@@ -72,62 +78,94 @@ class FakeRepo {
     return { defaultSha: this.head, defaultBranch: this.head && 'main', refreshedAt: this.refreshedAt, versions };
   }
 
+  // What a commit does to a file: { id, size }, null when it deletes the file.
+  static #fileAfter({ sha, changes, unknown, contents }, path) {
+    const size = changes[path];
+    if (size === null) return null;
+    const id = hash(size === 0 ? 'empty' : `contents ${contents[path] ?? `of ${path} in ${sha}`}`);
+    return { id, size: unknown.includes(path) ? null : size };
+  }
+
   tree(sha) {
     const bySha = new Map(this.commits.map((commit) => [commit.sha, commit]));
     const line = [];
     for (let commit = bySha.get(sha); commit; commit = bySha.get(commit.parent)) line.push(commit);
     const tree = new Map();
     for (const commit of line.reverse()) {
-      for (const [path, size] of Object.entries(commit.changes)) {
-        if (size === null) tree.delete(path);
-        else tree.set(path, { size: commit.unknown.includes(path) ? null : size, revision: commit.sha });
+      for (const path of Object.keys(commit.changes)) {
+        const file = FakeRepo.#fileAfter(commit, path);
+        if (file) tree.set(path, file);
+        else tree.delete(path);
       }
     }
     return tree;
   }
 
-  // Of every version, null when the size of some file is unknown. In one go, as there are thousands of them.
-  sizes() {
+  // For every commit from the oldest [{ path, before, after }], each file { id, size } or null, as compared with
+  // the first parent. In one go, as there are thousands of commits.
+  differences() {
     const lastChild = new Map(this.commits.map(({ sha, parent }) => [parent, sha]));
-    const states = new Map(); // sha -> { tree: path -> size, bytes, unknown }
-    const sizes = this.commits.map((commit) => {
-      const before = states.get(commit.parent) ?? { tree: new Map(), bytes: 0, unknown: 0 };
+    const trees = new Map();
+    return this.commits.map((commit) => {
       // The last child may go on with the tree of its parent, the others need their own.
-      const state = { ...before, tree: lastChild.get(commit.parent) === commit.sha ? before.tree : new Map(before.tree) };
-      const count = (size, sign) => {
-        if (size === null) state.unknown += sign;
-        else state.bytes += sign * size;
-      };
-      for (const [path, size] of Object.entries(commit.changes)) {
-        if (state.tree.has(path)) count(state.tree.get(path), -1);
-        state.tree.delete(path);
-        if (size === null) continue;
-        state.tree.set(path, commit.unknown.includes(path) ? null : size);
-        count(state.tree.get(path), 1);
+      const before = trees.get(commit.parent) ?? new Map();
+      const tree = lastChild.get(commit.parent) === commit.sha ? before : new Map(before);
+      trees.set(commit.sha, tree);
+      return Object.keys(commit.changes).map((path) => {
+        const difference = { path, before: tree.get(path) ?? null, after: FakeRepo.#fileAfter(commit, path) };
+        if (difference.after) tree.set(path, difference.after);
+        else tree.delete(path);
+        return difference;
+      });
+    });
+  }
+
+  // Of every version, null when the size of some file is unknown.
+  sizes() {
+    const totals = new Map(); // sha -> { bytes, unknown }
+    const differences = this.differences();
+    const sizes = this.commits.map(({ sha, parent }, index) => {
+      const total = { ...totals.get(parent) ?? { bytes: 0, unknown: 0 } };
+      for (const { before, after } of differences[index]) {
+        for (const [file, sign] of [[before, -1], [after, 1]]) {
+          if (file?.size === null) total.unknown += sign;
+          else if (file) total.bytes += sign * file.size;
+        }
       }
-      states.set(commit.sha, state);
-      return { sha: commit.sha, size: state.unknown ? null : state.bytes };
+      totals.set(sha, total);
+      return { sha, size: total.unknown ? null : total.bytes };
     });
     return { sizes };
   }
 
-  files(sha) {
-    const tree = this.tree(sha);
-    const files = [...tree.keys()].sort(comparePaths).map((path) => ({ path, size: tree.get(path).size }));
-    return { sha, files };
+  // Which files every commit added, changed and removed, as indexes into `paths`; the newest commit first.
+  history() {
+    const indexes = new Map();
+    const indexOf = (path) => {
+      if (!indexes.has(path)) indexes.set(path, indexes.size);
+      return indexes.get(path);
+    };
+    const differences = this.differences();
+    const commits = this.commits.map(({ sha, parent, merged }, index) => {
+      const commit = { sha, parents: [parent, merged].filter(Boolean), added: [], changed: [], removed: [] };
+      for (const { path, before, after } of differences[index]) {
+        if (before && after && before.id !== after.id) commit.changed.push(indexOf(path));
+        if (!before && after) commit.added.push(indexOf(path));
+        if (before && !after) commit.removed.push(indexOf(path));
+      }
+      return commit;
+    });
+    return { paths: [...indexes.keys()], commits: commits.reverse() };
   }
 
-  compare(from, to) {
-    const [before, after] = [this.tree(from), this.tree(to)];
-    const paths = [...new Set([...before.keys(), ...after.keys()])].sort(comparePaths);
-    const files = paths.map((path) => {
-      const [a, b] = [before.get(path), after.get(path)];
-      const status = !a ? 'added' : !b ? 'removed' : a.revision === b.revision ? 'same' : 'changed';
-      return { path, status, fromSize: a?.size ?? null, toSize: b?.size ?? null };
-    });
-    return { from, to, files };
+  files(sha) {
+    const tree = this.tree(sha);
+    const files = [...tree.keys()].sort(comparePaths).map((path) => ({ path, ...tree.get(path) }));
+    return { sha, files };
   }
 }
+
+const collator = new Intl.Collator('en');
 
 // In every directory its files first, then its subdirectories, alphabetically.
 export function comparePaths(a, b) {
@@ -135,7 +173,7 @@ export function comparePaths(a, b) {
   for (let i = 0; ; i += 1) {
     const [xIsFile, yIsFile] = [i === x.length - 1, i === y.length - 1];
     if (xIsFile !== yIsFile) return xIsFile ? -1 : 1;
-    if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1;
+    if (x[i] !== y[i]) return collator.compare(x[i], y[i]) || (x[i] < y[i] ? -1 : 1);
     if (xIsFile) return 0;
   }
 }
@@ -263,8 +301,8 @@ export async function startMock({ port = 0, password = randomBytes(24).toString(
     if (method === 'POST' && action === 'refresh') return mock.failRefresh ? fail(502, 'fetch_failed') : { body: repo.refresh() };
     if (action === 'versions') return { body: repo.versions() };
     if (action === 'sizes' && !shas.length) return { body: repo.sizes() };
+    if (action === 'history' && !shas.length) return { body: repo.history() };
     if (action === 'files' && shas.length === 1) return { body: repo.files(...shas) };
-    if (action === 'compare' && shas.length === 2) return { body: repo.compare(...shas) };
     return fail(404, 'not_found');
   }
 

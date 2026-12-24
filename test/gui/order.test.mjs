@@ -17,7 +17,7 @@ const measure = async (page) => new Map(JSON.parse(await page.evaluate(() => {
     const { top, height } = row.getBoundingClientRect();
     const name = row.querySelector('.name');
     return [name ? [...name.querySelectorAll('.directory, .base')].map((part) => part.textContent).join('')
-      : row.ariaLabel.replace(/^[+−~] /, '').replace(/, [^,]*$/, ''), {
+      : row.ariaLabel.replace(/^[+−~] /, '').replace(/, [^,]*(, identyczny)?$/, ''), {
       height,
       text: name?.textContent,
       nameLeft: name && name.getBoundingClientRect().left - left,
@@ -127,7 +127,7 @@ together('order of files', () => {
     assert.deepEqual(rows, ['README.md, 1000 B']);
 
     await pick(0);
-    assert.equal(await lines(), 'README.md  1000 B\nzebra/last.txt  16.0 KB');
+    assert.equal(await lines(), 'zebra/last.txt  16.0 KB\nREADME.md  1000 B', 'in the order of the list');
     await pointAtNothing(page);
     await page.locator('.files').focus();
     for (const path of sorted.slice(0, 3)) {

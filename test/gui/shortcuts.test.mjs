@@ -46,7 +46,7 @@ together('Escape', () => {
       if (isInField) assert.ok(await page.locator('.files').evaluate((list) => list === document.activeElement), 'the keyboard goes back to the list');
     }
     await pick(page, 2);
-    assert.equal(await field(page).inputValue(), `${files[2].path}  0 B`, 'nothing is left of the old ones');
+    assert.equal(await field(page).inputValue(), `${files[2].path}  4.0 KB`, 'nothing is left of the old ones');
     assert.deepEqual(problems, []);
   });
 
@@ -164,7 +164,7 @@ together('shortcuts', () => {
     assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([name, keys]) => [name, keys.map(([key]) => key)])), {
       'pliki, w widoku pasków': ['↑ ↓', 'PgUp PgDn', 'Home End', 'Enter, spacja'],
       wersje: ['↑ ↓', 'Home End', 'Enter', 'spacja', 'Ctrl albo Shift + klik'],
-      wszędzie: ['Esc', 'Tab'],
+      wszędzie: ['Esc', 'B', '+ −', '0', 'Tab'],
     });
     const lines = await page.locator('.shortcuts :is(dt, dd)').evaluateAll((all) => all.map((element) => {
       const { left, right, top } = element.getBoundingClientRect();

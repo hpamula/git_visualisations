@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, pickOption, pointAtNothing, readPixels, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES, together, versions,
+  comparison, openGarden, pickOption, pointAtNothing, readPixels, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES, together, versions,
   waitForFiles,
 } from './browser.mjs';
 
@@ -14,7 +14,8 @@ const refreshed = (page) => page.locator('.refresh span').filter({ hasText: /^st
 const barsAreThere = (page) => page.locator('.version .part').first().waitFor({ state: 'attached' });
 const pointedText = (page) => page.locator('.pointed > :first-child').textContent();
 const aimedRows = (page) => versions(page).evaluateAll((rows) => rows.flatMap((row, index) => (row.classList.contains('aimed') ? [index] : [])));
-const note = (page) => page.locator('.note').evaluate((element) => (element.checkVisibility() ? element.textContent : null));
+const noteOnSizes = (page) => page.locator('#panel > .marked ~ .note'); // below the list; the one above it is about groups
+const note = (page) => noteOnSizes(page).evaluate((element) => (element.checkVisibility() ? element.textContent : null));
 const scrolled = (page) => page.locator('.versions').evaluate((list) => list.scrollTop);
 
 // The size of each version from the newest, counted from the files that the mock server lists.
@@ -145,11 +146,12 @@ together('bars of versions', () => {
     const place = await page.locator('.pointed').boundingBox();
     const expected = [
       '<b>Hostile</b> names<U+202E> and a subject that is much too long to fit into a single line of the panel'
-        + `  ${list[0].sha.slice(0, 8)}  ${when(list[0])}  tag v2.0.0  tag v2.0.0-<i>rc</i>  wielkość nieznana`,
-      `Try something on the side  ${list[1].sha.slice(0, 8)}  ${when(list[1])}  gałąź side  ${inWords(sizes[1])}`,
-      `Zmień kilka plików: zażółć gęślą jaźń  ${list[2].sha.slice(0, 8)}  ${when(list[2])}  ${inWords(sizes[2])}`,
-      `Start  ${list[3].sha.slice(0, 8)}  ${when(list[3])}  tag v1.0.0  ${inWords(sizes[3])}`,
+        + `  ${list[0].sha.slice(0, 8)}  ${when(list[0])}  wielkość nieznana  6 zmienionych plików  tag v2.0.0  tag v2.0.0-<i>rc</i>`,
+      `Try something on the side  ${list[1].sha.slice(0, 8)}  ${when(list[1])}  ${inWords(sizes[1])}  1 zmieniony plik  gałąź side`,
+      `Zmień kilka plików: zażółć gęślą jaźń  ${list[2].sha.slice(0, 8)}  ${when(list[2])}  ${inWords(sizes[2])}  5 zmienionych plików`,
+      `Start  ${list[3].sha.slice(0, 8)}  ${when(list[3])}  ${inWords(sizes[3])}  9 zmienionych plików  tag v1.0.0`,
     ];
+    const inParts = (text, separator) => text.split(separator).filter((part) => !/zmienion/.test(part)).sort();
     for (const [index, text] of expected.entries()) {
       const { x, y } = await barPlace(page, index);
       for (const [at, line] of [[1, -3], [150, 0], [300, 2]]) { // the whole row, also next to the bar
@@ -158,7 +160,8 @@ together('bars of versions', () => {
         assert.deepEqual(await aimedRows(page), [index]);
       }
       assert.deepEqual(await page.locator('.pointed').boundingBox(), place, 'the line is where names of files are');
-      assert.equal(await versions(page).nth(index).getAttribute('aria-label'), text.replace(/ {2}/g, ', '), 'the same for a screen reader');
+      const label = await versions(page).nth(index).getAttribute('aria-label');
+      assert.deepEqual(inParts(label, ', '), inParts(text, '  '), 'the same for a screen reader, without the number of files');
     }
     assert.equal(await page.locator('.pointed :is(b, i)').count(), 0);
     const bar = versions(page).nth(3).locator('.part');
@@ -172,14 +175,14 @@ together('bars of versions', () => {
     assert.deepEqual(await aimedRows(page), [2]);
     const file = await rowPlace(page, 1);
     await page.mouse.move(file.x + 300, file.y);
-    assert.deepEqual([await pointedText(page), await aimedRows(page)], ['README.md  1000 B', []]);
+    assert.deepEqual([await pointedText(page), await aimedRows(page)], ['empty.txt  0 B', []]);
     await pointAtNothing(page);
     assert.equal(await pointedText(page), '');
 
-    // With names in the list there is nothing to add.
+    // With names in the list the line has nothing to add; the version is still pointed at, for the files it changed.
     await pickOption(page, 'nazwy');
     await versions(page).nth(1).hover();
-    assert.deepEqual(await aimedRows(page), []);
+    assert.deepEqual(await aimedRows(page), [1]);
     assert.equal(await page.locator('.pointed').isVisible(), false);
     assert.deepEqual(problems, []);
   });
@@ -206,7 +209,7 @@ together('bars of versions', () => {
       for (const [index, size] of [[0, '1.3 KB'], [1, '1.2 KB'], [2, '1.2 KB'], [3, '1000 B']]) {
         await versions(page).nth(index).hover();
         assert.equal(await top(), before, `${width} px, version ${index}`);
-        assert.ok((await pointedText(page)).endsWith(size));
+        assert.ok((await pointedText(page)).includes(`  ${size}  1 zmieniony plik`));
         const [line, details] = await page.evaluate(() => ['.pointed', '.pointed .size']
           .map((name) => document.querySelector(name).getBoundingClientRect().right));
         assert.ok(details <= line, 'the date and the size are never cut');
@@ -224,7 +227,7 @@ together('bars of versions', () => {
     const check = async (index) => {
       assert.deepEqual(await aimedRows(page), [index]);
       const text = await pointedText(page);
-      assert.ok(text.startsWith(`${list[index].subject}  ${list[index].sha.slice(0, 8)}  `) && text.endsWith(`  ${inWords(sizes[index])}`), text);
+      assert.ok(text.startsWith(`${list[index].subject}  ${list[index].sha.slice(0, 8)}  `) && text.includes(`  ${inWords(sizes[index])}  `), text);
       const { top, bottom, view } = await versions(page).nth(index).evaluate((row) => ({
         ...row.getBoundingClientRect().toJSON(), view: row.parentElement.getBoundingClientRect().toJSON(),
       }));
@@ -263,15 +266,15 @@ together('bars of versions', () => {
     await page.locator('.files').focus();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
-    assert.equal(await pointedText(page), 'README.md  1000 B');
+    assert.equal(await pointedText(page), 'empty.txt  0 B');
     await versions(page).first().focus();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await waitForFiles(page, 'Zmień');
-    assert.match(await pointedText(page), /^Zmień .* 34\.3 KB$/);
+    assert.match(await pointedText(page), /^Zmień .* 34\.3 KB {2}5 zmienionych plików$/);
     // The mouse on a file, the focus still on a version; sizes that come do not change the line.
-    const { x, y } = await rowPlace(page, 1);
+    const { x, y } = await rowPlace(page, 0);
     await page.mouse.move(x + 300, y);
     assert.equal(await pointedText(page), 'empty.txt  0 B');
     mock.failRefresh = false;
@@ -312,7 +315,7 @@ together('bars of versions', () => {
     await page.keyboard.up('Control');
     await chosen(12, 70);
     await waitForFiles(page, '→');
-    const { files } = mock.repos.get('landscape').compare(shas[70], shas[12]);
+    const files = comparison(mock.repos.get('landscape'), shas[70], shas[12]);
     assert.equal(await page.locator('.file').count(), files.filter(({ status }) => status !== 'same').length);
     await click(30, 38);
     await chosen(30);
@@ -466,9 +469,9 @@ together('bars of versions', () => {
     assert.deepEqual(sizes.map((size) => size === null), [true, false, false, false]);
     checkBars(await measure(page), sizes, { view: 'bars', scale: 'log₂' });
     assert.match(await note(page), /^bez znanej wielkości: 1 z 4 wersji, /);
-    assert.equal(await page.locator('.note').evaluate((element) => getComputedStyle(element).color), 'rgb(125, 125, 125)');
+    assert.equal(await noteOnSizes(page).evaluate((element) => getComputedStyle(element).color), 'rgb(125, 125, 125)');
     await versions(page).first().hover();
-    assert.match(await pointedText(page), / {2}wielkość nieznana$/);
+    assert.match(await pointedText(page), / {2}wielkość nieznana {2}/);
     await pickOption(page, 'nazwy');
     checkBars(await measure(page), sizes, { view: 'names', scale: 'log₂' });
     assert.match(await note(page), /^bez znanej wielkości: 1 z 4 wersji, /, 'in both views');
@@ -508,9 +511,9 @@ together('bars of versions', () => {
       return [document.querySelector('.version').getBoundingClientRect().top, repos.clientHeight, repos.scrollHeight > repos.clientHeight];
     });
     const before = await look();
-    await page.locator('.note').filter({ hasText: 'bez znanej wielkości' }).waitFor();
+    await noteOnSizes(page).filter({ hasText: 'bez znanej wielkości' }).waitFor();
     assert.deepEqual(await look(), before);
-    const [list, note, settings] = await page.evaluate(() => ['.versions', '.note', '.settings']
+    const [list, note, settings] = await page.evaluate(() => ['.versions', '#panel > .marked ~ .note', '.settings']
       .map((name) => document.querySelector(name).getBoundingClientRect().toJSON()));
     assert.ok(list.height >= 80 && note.top >= list.bottom && settings.bottom <= 500);
   });
@@ -550,7 +553,7 @@ together('bars of versions', () => {
 
   test('a version opened in a clone without file contents gets its bar at once', async (t) => {
     const { mock, page, problems } = await openGarden(shared, t);
-    const note = page.locator('.note');
+    const note = noteOnSizes(page);
     await note.filter({ hasText: '1 z 4 wersji' }).waitFor();
     const garden = mock.repos.get('garden');
     garden.find(garden.head).unknown = []; // the server fetches the contents when the version is opened
@@ -607,11 +610,11 @@ together('bars of versions', () => {
         server.repos.get('garden').commits[0].unknown = ['README.md'];
       },
     });
-    await page.locator('.note').filter({ hasText: 'bez znanej wielkości: 4 z 4 wersji' }).waitFor();
+    await noteOnSizes(page).filter({ hasText: 'bez znanej wielkości: 4 z 4 wersji' }).waitFor();
     assert.equal(await page.locator('.version .part').count(), 0);
     await versions(page).nth(3).click();
     await waitForFiles(page, 'Start');
-    assert.match(await pointedText(page), /^Start .* {2}wielkość nieznana$/);
+    assert.match(await pointedText(page), /^Start .* {2}wielkość nieznana {2}/);
     assert.deepEqual(problems, []);
   });
 
@@ -623,15 +626,15 @@ together('bars of versions', () => {
       },
     });
     assert.equal(await page.locator('.version .part').count(), 0);
-    assert.match(await page.locator('.note').innerText(), /błąd serwera/);
+    assert.match(await noteOnSizes(page).innerText(), /błąd serwera/);
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
-    assert.match(await pointedText(page), /^Zmień .* {2}\d\d\.\d\d\.\d{4} \d\d:\d\d$/, 'nothing about the size');
+    assert.match(await pointedText(page), /^Zmień .* {2}\d\d\.\d\d\.\d{4} \d\d:\d\d {2}5 zmienionych plików$/, 'nothing about the size');
     mock.fail('/sizes');
     mock.failRefresh = false;
     await page.getByText('odśwież', { exact: true }).click();
     await barsAreThere(page);
-    assert.doesNotMatch(await page.locator('.note').innerText(), /błąd/);
+    assert.doesNotMatch(await noteOnSizes(page).innerText(), /błąd/);
     assert.deepEqual(problems, []);
   });
 
@@ -646,10 +649,11 @@ together('bars of versions', () => {
     const { x, y } = await barPlace(page, 1);
     await page.mouse.move(x + 100, y);
     const before = await pointedText(page);
-    assert.match(before, /gałąź try\/other-colours-of-the-sky$/);
+    assert.match(before, /\d\d:\d\d {2}6 zmienionych plików {2}gałąź try\/other-colours-of-the-sky$/);
     releaseFirst();
     await barsAreThere(page);
-    assert.equal(await pointedText(page), `${before}  ${inWords(sizesOf(mock.repos.get('landscape'))[1])}`, 'the line follows');
+    const size = inWords(sizesOf(mock.repos.get('landscape'))[1]);
+    assert.equal(await pointedText(page), before.replace('  6 zmienionych', `  ${size}  6 zmienionych`), 'the line follows');
 
     // Another repository is opened before they come; it has none of its own, because it cannot be read.
     const releaseSecond = await hold(page, '**/garden/sizes');
@@ -709,7 +713,7 @@ together('the size of the whole repository in the header', () => {
     const total = `całe repo: ${inWords(sizes[3])} → ${inWords(sizes[2])}`;
     for (const option of ['różnice', 'wszystkie', 'nazwy', 'największe', 'liniowa']) {
       await pickOption(page, option);
-      assert.equal((await facts(page))[3], total, option);
+      assert.equal((await facts(page))[4], total, option);
     }
     assert.ok(!(await facts(page)).some((text) => text.includes('bez znanej wielkości')));
   });
@@ -744,7 +748,7 @@ together('the size of the whole repository in the header', () => {
     await waitForFiles(page, '→');
     for (const scope of ['różnice', 'wszystkie']) {
       await pickOption(page, scope);
-      assert.ok((await facts(page))[3].startsWith('całe repo: co najmniej'));
+      assert.ok((await facts(page))[4].startsWith('całe repo: co najmniej'));
       assert.ok((await facts(page)).includes('bez znanej wielkości: 1 plik, brak treści w klonie'), scope);
     }
   });
