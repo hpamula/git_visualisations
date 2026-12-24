@@ -1,19 +1,17 @@
-// Files picked by clicking: their marks, and the field below the list with a line for each, to be copied.
+// Files picked by clicking: their marks, and the field below the list with a line for each, to be copied. Clicks and keys add
+// them, with Ctrl they take them away.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HOSTILE } from '../support/mock-server.mjs';
 import {
-  checkSquares, GUTTER, headerHeight, nextFrame, openGarden, openGardenComparison, pickOption, pickView, pointAtNothing, readPixels, rowPlace, setUp, title,
-  together, versions, waitForFiles,
+  checkSquares, GUTTER, headerHeight, nextFrame, openGarden, openGardenComparison, pickedLines as lines, pickOption, pickView, pointAtNothing, readPixels,
+  repaint, roleOf, rowPlace, setUp, title, together, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
 const LINE = 18; // px
 const NAMES = 24; // px from one name to the next
 
-// What the field says, line by line; null when there is none.
-const lines = (page) => page.locator('.selection').evaluate((field) => (
-  field.checkVisibility() ? field.querySelector('textarea').value.split('\n') : null));
 const field = (page) => page.locator('.selection textarea');
 const remark = (page) => page.locator('.selection [role=status]').innerText();
 const copyButton = (page) => page.locator('.selection').getByText('kopiuj', { exact: true });
@@ -33,17 +31,24 @@ async function clickRow(page, index, { at = 300 } = {}) {
   await page.mouse.click(at === 'end' ? right : x + at, y);
 }
 
+async function withCtrl(page, click) {
+  await page.keyboard.down('Control');
+  await click();
+  await page.keyboard.up('Control');
+}
+const putBack = (page, index, options) => withCtrl(page, () => clickRow(page, index, options));
+
 // `expected` has a line for each of `indexes`. In the field they go in the order of the list, whatever the order
-// of picking.
+// of picking. Without picked files there is no field, but the line below it is always there.
 async function check(page, indexes, expected) {
   const order = indexes.map((_, i) => i).sort((a, b) => indexes[a] - indexes[b]);
   assert.deepEqual(await lines(page), expected && order.map((i) => expected[i]));
   assert.deepEqual(await picked(page), indexes.toSorted((a, b) => a - b));
-  if (expected) assert.match(await page.locator('.selection').innerText(), new RegExp(`^zaznaczone: ${expected.length}\\s`));
+  assert.match(await page.locator('.selection').innerText(), new RegExp(`^zaznaczone: ${expected?.length ?? 0}\\s+kopiuj\\s+wyczyść\\s+blokada:\\s`));
 }
 
 together('selection', () => {
-  test('a click on a bar, next to it or in a row without one picks the file, another puts it back', async (t) => {
+  test('a click on a bar, next to it or in a row without one picks the file, with Ctrl it puts it back', async (t) => {
     const { page, indexOf, problems } = await openGarden(shared, t);
     const [readme, empty, unknown, deep] = ['README.md', 'empty.txt', 'not-downloaded.bin', 'src/a/b/c/deep.mjs'].map(indexOf);
     const list = page.locator('.files');
@@ -60,18 +65,24 @@ together('selection', () => {
     await check(page, [deep, readme, empty, unknown],
       ['src/a/b/c/deep.mjs  512 B', 'README.md  1000 B', 'empty.txt  0 B', 'not-downloaded.bin  brak treści']);
 
-    // Also a file picked again has its line in the order of the list.
-    await clickRow(page, readme, { at: 2 });
+    // Another click changes nothing. Also a file picked again has its line in the order of the list.
+    await clickRow(page, readme);
+    await check(page, [deep, readme, empty, unknown],
+      ['src/a/b/c/deep.mjs  512 B', 'README.md  1000 B', 'empty.txt  0 B', 'not-downloaded.bin  brak treści']);
+    await putBack(page, readme, { at: 2 });
     await check(page, [deep, empty, unknown], ['src/a/b/c/deep.mjs  512 B', 'empty.txt  0 B', 'not-downloaded.bin  brak treści']);
     await clickRow(page, readme);
     await check(page, [deep, empty, unknown, readme],
       ['src/a/b/c/deep.mjs  512 B', 'empty.txt  0 B', 'not-downloaded.bin  brak treści', 'README.md  1000 B']);
 
     // A place without a file does nothing; the last file put back takes the field away.
-    await page.mouse.click((await rowPlace(page, 0)).x + 300, 500);
-    for (const index of [deep, empty, unknown]) await clickRow(page, index);
+    for (const click of [(act) => act(), (act) => withCtrl(page, act)]) {
+      await click(async () => page.mouse.click((await rowPlace(page, 0)).x + 300, 500));
+      assert.equal((await lines(page)).length, 4);
+    }
+    for (const index of [deep, empty, unknown]) await putBack(page, index);
     await check(page, [readme], ['README.md  1000 B']);
-    await clickRow(page, readme);
+    await putBack(page, readme);
     await check(page, [], null);
     assert.equal(await listHeight(page), height);
     assert.deepEqual(problems, []);
@@ -101,7 +112,7 @@ together('selection', () => {
     const [first, last] = [-step / 2, step / 2 - 1]; // lines of the row
     await press(last, last + 1);
     await check(page, [index], ['grows.txt  4.0 KB']);
-    await press(first, first - 2);
+    await withCtrl(page, () => press(first, first - 2));
     await check(page, [], null);
     await press(last, last + 2);
     await check(page, [index], ['grows.txt  4.0 KB']);
@@ -127,8 +138,10 @@ together('selection', () => {
     const { page, indexOf } = await openGarden(shared, t);
     const { x, y } = await rowPlace(page, indexOf('README.md'));
     await page.mouse.dblclick(x + 300, y);
+    await check(page, [indexOf('README.md')], ['README.md  1000 B']);
+    await withCtrl(page, () => page.mouse.dblclick(x + 300, y));
     await check(page, [], null);
-    await clickRow(page, indexOf('README.md'));
+    await page.mouse.dblclick(x + 300, y);
     await page.keyboard.down('Shift');
     await clickRow(page, indexOf('grows.txt'));
     await page.keyboard.up('Shift');
@@ -162,7 +175,7 @@ together('selection', () => {
     assert.equal(await page.evaluate(() => String(getSelection())), 'README.md');
     await check(page, [readme, empty, unknown, grows], all);
 
-    for (const index of [readme, empty]) await clickRow(page, index);
+    for (const index of [readme, empty]) await putBack(page, index);
     await check(page, [unknown, grows], all.slice(2));
     assert.deepEqual(problems, []);
   });
@@ -200,7 +213,7 @@ together('selection', () => {
     for (const line of [-NAMES / 2 + 1, NAMES / 2 - 1]) { // the first and the last line of the row
       await page.mouse.click(x + 200, y + line);
       await check(page, [indexOf('README.md')], ['README.md  1000 B']);
-      await page.mouse.click(x + 300, y + line);
+      await withCtrl(page, () => page.mouse.click(x + 300, y + line));
       await check(page, [], null);
     }
     await page.locator('.files').evaluate((list) => { list.scrollLeft = 1e6; });
@@ -208,21 +221,35 @@ together('selection', () => {
     await check(page, [indexOf('README.md')], ['README.md  1000 B']);
   });
 
-  for (const [view, height] of [['bars', 5], ['names', 'a file with a name']]) test(`only the first square of a picked file changes, also without a visible bar: ${view}`, async (t) => {
+  // A name is also something to click, so its colour says that another click would change nothing.
+  for (const [view, height] of [['bars', 5], ['names', 'a file with a name']]) test(`only the first square of a picked file and the colour of its name change, also without a visible bar: ${view}`, async (t) => {
     const { page, files, indexOf } = await openGarden(shared, t, { view });
     await pickOption(page, 'liniowa');
     const { x, y, width } = await page.locator('.files').boundingBox();
-    const picture = async () => {
+    const names = page.locator('.file .base');
+    // The pixels right of the squares, without the names of those files.
+    const picture = async (without) => {
       await page.mouse.move(100, 500);
+      await repaint(page);
       const clip = { x: x + GUTTER.files, y, width: Math.floor(width) - GUTTER.files, height: files.length * (view === 'bars' ? 6 : NAMES) };
-      return Buffer.from((await readPixels(page, clip)).pixels.buffer);
+      const { pixels, width: line } = await readPixels(page, clip);
+      if (view === 'names') for (const index of without) {
+        const box = await names.nth(index).boundingBox();
+        const [left, right] = [Math.floor(box.x - clip.x) - 1, Math.ceil(box.x + box.width - clip.x) + 1]; // smoothed letters may reach out of it
+        for (let row = Math.floor(box.y - clip.y); row < box.y + box.height - clip.y; row += 1) pixels.fill(0, row * line + left, row * line + right);
+      }
+      return Buffer.from(pixels.buffer);
     };
-    const before = await picture();
     const picks = ['empty.txt', 'not-downloaded.bin', 'src/a/b/c/deep.mjs', 'README.md'].map(indexOf);
+    const before = [];
+    for (const [count] of picks.entries()) before.push(await picture(picks.slice(0, count + 1)));
     for (const [count, index] of picks.entries()) {
+      const picked = picks.slice(0, count + 1);
       await clickRow(page, index);
-      assert.ok(before.equals(await picture()), `${files[index].path}: its bar and its name stay as they were`);
-      await checkSquares(page, { files: { rows: files.map((_, i) => i), height, picked: picks.slice(0, count + 1) } });
+      assert.ok(before[count].equals(await picture(picked)), `${files[index].path}: everything else stays as it was`);
+      await checkSquares(page, { files: { rows: files.map((_, i) => i), height, picked } });
+      const roles = await Promise.all((await names.all()).map(roleOf));
+      assert.deepEqual(roles, view === 'names' ? files.map((_, i) => (picked.includes(i) ? 'current' : 'accent')) : []);
     }
   });
 
@@ -248,8 +275,8 @@ together('selection', () => {
     const list = page.locator('.files');
     const pickedPaths = async () => (await lines(page))?.map((line) => line.replace(/ {2}[\d.]+ \S+$/, ''));
     // Clicks leave the focus in the list, but nothing is pointed at when the pointer has left.
-    const place = await rowPlace(page, 9);
-    for (let i = 0; i < 2; i += 1) await page.mouse.click(place.x + 200, place.y);
+    await clickRow(page, 9);
+    await putBack(page, 9);
     await pointAtNothing(page);
     assert.ok(await list.evaluate((element) => element === document.activeElement));
     await page.keyboard.press('Enter');
@@ -265,15 +292,18 @@ together('selection', () => {
     assert.deepEqual(await picked(page), [0, 2]);
     assert.deepEqual(await pickedPaths(), [paths[0], paths[2]]);
     assert.equal(await list.evaluate((element) => element.scrollTop), 0, 'Space does not scroll');
-    for (const key of ['Control+Enter', 'Alt+Enter', 'Meta+Enter']) await page.keyboard.press(key);
-    assert.deepEqual(await picked(page), [0, 2]);
-    await page.keyboard.press('Enter');
-    assert.deepEqual(await pickedPaths(), [paths[0]]);
+    for (const key of ['Enter', 'Space', 'Alt+Enter', 'Alt+Space', 'Alt+Control+Enter']) await page.keyboard.press(key);
+    assert.deepEqual(await picked(page), [0, 2], 'already picked, and Alt means something else');
     // The active option of the list box says whether it is picked.
     const active = () => list.evaluate((element) => document.getElementById(element.getAttribute('aria-activedescendant')).ariaSelected);
-    assert.equal(await active(), 'false');
-    await page.keyboard.press('Space');
-    assert.equal(await active(), 'true');
+    for (const key of ['Control+Enter', 'Meta+Enter', 'Control+Space']) {
+      assert.equal(await active(), 'true');
+      await page.keyboard.press(key);
+      assert.deepEqual(await pickedPaths(), [paths[0]], key);
+      assert.equal(await active(), 'false');
+      await page.keyboard.press('Space');
+      assert.deepEqual(await pickedPaths(), [paths[0], paths[2]]);
+    }
     assert.ok(await list.evaluate((element) => element === document.activeElement), 'the keyboard stays in the list');
 
     // Pointed at with the mouse, picked with a key.
@@ -284,13 +314,19 @@ together('selection', () => {
     assert.deepEqual(problems, []);
   });
 
-  test('a key held down picks once', async (t) => {
+  test('a key held down does it once, for the file that was pointed at then', async (t) => {
     const { page } = await openGarden(shared, t);
-    await page.locator('.files').focus(); // the first file in sight has it
-    for (const [key, count] of [['Enter', 1], ['Space', 0]]) {
-      for (let i = 0; i < 4; i += 1) await page.keyboard.down(key); // all but the first one are repeats
+    await page.locator('.files').focus();
+    for (const [key, ctrl, expected] of [['Enter', false, [1]], ['Space', false, [1]], ['Space', true, []]]) {
+      if (ctrl) await page.keyboard.down('Control');
+      for (const index of [1, 2, 3]) {
+        const { x, y } = await rowPlace(page, index);
+        await page.mouse.move(x + 300, y);
+        await page.keyboard.down(key); // all but the first one are repeats
+      }
       await page.keyboard.up(key);
-      assert.equal((await picked(page)).length, count, key);
+      if (ctrl) await page.keyboard.up('Control');
+      assert.deepEqual(await picked(page), expected, key);
     }
   });
 
@@ -351,15 +387,17 @@ together('selection', () => {
       'empty.txt  0 B, identyczny',
     ]);
 
-    await versions(page).nth(0).click();
+    // The squares choose versions and leave the picked files alone.
+    await versions(page).nth(3).locator('.check').click();
     await waitForFiles(page, 'Hostile');
     await page.waitForFunction(() => document.querySelector('.what:not(.pair)'));
     assert.deepEqual(await lines(page), ['empty.txt  0 B', 'grows.txt  4.0 KB', 'not-downloaded.bin  brak treści', 'README.md  1000 B',
       'rewritten.txt  2.0 KB', 'src/new.mjs  5.9 KB', 'old.txt  nie ma w tej wersji'], 'those that are not there go last');
     assert.equal((await picked(page)).length, 6);
 
-    await versions(page).nth(3).click();
+    for (const index of [3, 0]) await versions(page).nth(index).locator('.check').click();
     await waitForFiles(page, 'Start');
+    await page.waitForFunction(() => document.querySelector('.what:not(.pair)'));
     assert.deepEqual(await lines(page), ['empty.txt  0 B', 'grows.txt  1.0 KB', 'old.txt  2.9 KB', 'README.md  1000 B', 'rewritten.txt  2.0 KB',
       'not-downloaded.bin  nie ma w tej wersji', 'src/new.mjs  nie ma w tej wersji']);
     assert.equal((await picked(page)).length, 5);
@@ -409,7 +447,7 @@ together('selection', () => {
     await pickOption(page, 'wszystkie');
     await check(page, indexes, expected);
 
-    // An error has no files to show; the next version has them again.
+    // An error has no files to show; the next version has them again, together with those that it changed.
     mock.fail('/files/', 500, 'internal');
     await versions(page).nth(2).click();
     await title(page).getByText('błąd serwera').waitFor();
@@ -417,7 +455,8 @@ together('selection', () => {
     mock.fail('/files/');
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
-    assert.deepEqual(await lines(page), ['grows.txt  4.0 KB', 'README.md  1000 B', 'old.txt  nie ma w tej wersji']);
+    assert.deepEqual(await lines(page), ['grows.txt  4.0 KB', 'README.md  1000 B', 'rewritten.txt  2.0 KB', 'shrinks.txt  1.0 KB', 'src/new.mjs  5.9 KB',
+      'old.txt  nie ma w tej wersji']);
 
     // Another repository has a README.md too.
     await page.locator('.repos').getByText('landscape').click();
@@ -487,17 +526,19 @@ together('selection', () => {
       };
     }, [index, x + 300, y]);
     const height = await headerHeight(page);
-    for (const count of [1, 2]) { // to pick, then to put back
+    for (const [action, act, count] of [
+      ['a click', clickRow, indexes.length], ['another one', clickRow, indexes.length], ['a click with Ctrl', putBack, 0], ['another one with Ctrl', putBack, 0],
+    ]) {
       for (const index of indexes) {
         const { y } = await rowPlace(page, index);
         const before = await look(index, y);
         assert.ok(before.isUnder);
-        await page.mouse.click(x + 300, y);
+        await act(page, index);
         await nextFrame(page);
-        assert.deepEqual(await look(index, y), before, `row ${index}, click ${count}`);
+        assert.deepEqual(await look(index, y), before, `row ${index}, ${action}`);
         assert.equal(await headerHeight(page), height);
       }
-      assert.equal((await lines(page))?.length ?? 0, count === 1 ? indexes.length : 0);
+      assert.equal((await lines(page))?.length ?? 0, count, action);
     }
   });
 
@@ -507,10 +548,10 @@ together('selection', () => {
     const list = page.locator('.files');
     const index = await page.locator('.file').count() - 20;
     const end = await list.evaluate((element) => element.scrollHeight);
-    for (const left of [1, 0]) {
+    for (const [left, act] of [[1, clickRow], [0, putBack]]) {
       await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
       const { y } = await rowPlace(page, index);
-      await clickRow(page, index);
+      await act(page, index);
       assert.equal((await lines(page))?.length ?? 0, left);
       assert.equal((await rowPlace(page, index)).y, y, 'the bar is still under the pointer');
     }
@@ -538,19 +579,30 @@ together('selection', () => {
   test('the field never brings a button under the pointer', async (t) => {
     const { page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     await waitForFiles(page, /./);
-    await clickRow(page, 3);
-    const buttons = [copyButton(page), clearButton(page)];
+    const buttons = await page.locator('.selection button').all();
+    assert.equal(buttons.length, 4);
     const boxes = () => Promise.all(buttons.map((button) => button.boundingBox()));
     const places = await boxes();
-    for (const index of [4, 5, 6]) await clickRow(page, index);
-    assert.deepEqual(await boxes(), places, 'the buttons stay where they are when the field grows');
+    await clickRow(page, 3);
+    const { x, y } = await field(page).boundingBox(); // with one line
+    for (const index of [4, 5, 6]) {
+      assert.deepEqual(await boxes(), places, 'the buttons stay where they are when the field comes and grows');
+      await clickRow(page, index);
+    }
     // A double click on a file, in the place that the field takes after the first half of it.
-    for (const { x, y, width, height } of places) {
+    const list = page.locator('.files');
+    for (const line of [2, 10, 20]) {
       await clearButton(page).click();
       await check(page, [], null);
-      await page.mouse.dblclick(x + width / 2, y + height / 2);
-      assert.equal((await lines(page))?.length, 1);
+      assert.deepEqual(await boxes(), places);
+      const index = await list.evaluate((element, top) => (
+        [...element.querySelectorAll('.file')].findIndex((row) => row.getBoundingClientRect().bottom > top)), y + line);
+      await page.mouse.dblclick(x + 20, y + line);
+      assert.deepEqual(await picked(page), [index]);
       assert.equal(await remark(page), '', 'not copied');
+      const { bottom, end } = await list.evaluate((element, i) => (
+        { bottom: element.querySelectorAll('.file')[i].getBoundingClientRect().bottom, end: element.getBoundingClientRect().bottom }), index);
+      assert.ok(Math.abs(end - bottom) < 1, `the file is right above the field, not in the middle of the list: ${bottom}, ${end}`);
     }
   });
 
@@ -581,7 +633,7 @@ together('selection', () => {
       assert.ok(end <= height, `${size}: the field ends at ${end} px`);
     }
     await page.setViewportSize({ width: 700, height: 400 });
-    await clickRow(page, 0);
+    await putBack(page, 0);
     assert.equal((await lines(page)).length, Math.min(files.length, 10) - 1, 'a file can still be put back');
   });
 
@@ -600,7 +652,8 @@ together('selection', () => {
       assert.deepEqual([canScroll, isAtEnd], [n > 8, true], 'the newest line is in sight');
     }
     // Putting back the last one leaves the end in sight; reading the field does not scroll the list.
-    await clickRow(page, 36);
+    await putBack(page, 36);
+    assert.equal((await lines(page)).length, 11);
     assert.equal((await look()).isAtEnd, true);
     const place = await field(page).boundingBox();
     await page.mouse.move(place.x + 100, place.y + 50);
@@ -736,7 +789,7 @@ together('from the list to the field and back', () => {
     const { scrollTop } = await look(last);
     assert.ok(scrollTop - lifted.scrollTop <= LINE, 'only for the new line');
     const before = await look(last - 10);
-    await clickRow(page, last - 10);
+    await putBack(page, last - 10);
     assert.equal((await look(last - 10)).above, before.above);
     assert.deepEqual(await picked(page), [last]);
   });

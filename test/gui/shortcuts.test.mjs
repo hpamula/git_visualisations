@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  nextFrame, openGarden, openGardenComparison, pickOption, pickView, readPixels, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
-  WIDTHS,
+  eventually, openGarden, openGardenComparison, pickedLines, pickOption, pickView, readPixels, repaint, rowPlace, selectedShas, setUp, title, together,
+  versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
 
 const field = (page) => page.locator('.selection textarea');
-const isPicked = async (page) => [await page.locator('.selection').isVisible(), await page.locator('.file.picked').count()];
+const isPicked = async (page) => [await field(page).isVisible(), await page.locator('.file.picked').count()];
 const button = (page, name) => page.locator('.settings').getByText(name, { exact: true });
 
 async function pick(page, ...indexes) {
@@ -69,7 +69,7 @@ together('Escape', () => {
     const { page, problems } = await openGarden(shared, t, { view });
     await page.locator('.version .part').first().waitFor({ state: 'attached' });
     const picture = async () => {
-      await nextFrame(page);
+      await repaint(page);
       return Buffer.from((await readPixels(page)).pixels.buffer);
     };
     const check = async (name, before, ...keys) => {
@@ -90,10 +90,13 @@ together('Escape', () => {
     await check('files', pointed, 'b', 'b');
     await check('files', pointed, '+', '0');
 
-    await versions(page).nth(0).click({ position: { x: 200, y: 3 } }); // it is the one on the screen
-    const chosen = await picture();
-    await check('version', chosen, 'Escape');
-    await check('version', chosen, '+', '0');
+    const place = { position: { x: 200, y: 3 } };
+    await versions(page).nth(0).hover(place);
+    const aimed = await picture();
+    await versions(page).nth(0).click(place); // it is the one on the screen, so this only picks the files that it changed
+    assert.deepEqual(await isPicked(page), [true, 6]);
+    await check('version', aimed, 'Escape');
+    await check('version', aimed, '+', '0');
     assert.deepEqual(problems, []);
   });
 
@@ -145,7 +148,7 @@ together('Escape', () => {
     await page.locator('main input').fill(mock.password);
     await page.locator('main input').press('Enter');
     await waitForFiles(page, /./);
-    assert.equal(await page.locator('.selection').isVisible(), true, 'the file is still picked');
+    assert.ok((await pickedLines(page)).includes('empty.txt  0 B'), 'the file is still picked');
     assert.deepEqual(problems, []);
   });
 });
@@ -195,8 +198,8 @@ together('shortcuts', () => {
     const groups = await page.locator('.shortcuts').evaluate((panel) => Object.fromEntries([...panel.querySelectorAll('h2')].map((name) => (
       [name.textContent, [...name.nextElementSibling.querySelectorAll('dt')].map((key) => [key.textContent, key.nextElementSibling.textContent])]))));
     assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([name, keys]) => [name, keys.map(([key]) => key)])), {
-      pliki: ['↑ ↓', 'PgUp PgDn', 'Home End', 'Enter, spacja'],
-      wersje: ['↑ ↓', 'Home End', 'Enter', 'spacja', 'Ctrl albo Shift + klik'],
+      pliki: ['↑ ↓', 'PgUp PgDn', 'Home End', 'Enter, spacja', 'Shift + ↑ ↓', 'z Ctrl', 'klik, Ctrl + klik'],
+      wersje: ['↑ ↓', 'Home End', 'Shift + ↑ ↓', 'Enter', 'Ctrl + Enter', 'spacja', 'Shift + klik'],
       wszędzie: ['Esc', 'B', '+ −', '0', 'Tab'],
     });
     const lines = await page.locator('.shortcuts :is(dt, dd)').evaluateAll((all) => all.map((element) => {
@@ -213,7 +216,8 @@ together('shortcuts', () => {
     const { mock, page } = await openGarden(shared, t);
     await button(page, 'skróty').click();
     const actions = await page.locator('.shortcuts h2:text-is("wersje") + dl dd').allInnerTexts();
-    assert.deepEqual(actions, ['nowsza, starsza wersja', 'najnowsza, najstarsza wersja', 'pokaż wersję', 'dodaj do porównania albo usuń, a przy porównaniu grup pokaż wersję', 'to samo myszą']);
+    assert.deepEqual(actions, ['nowsza, starsza wersja', 'najnowsza, najstarsza wersja', 'porównaj pierwszą z ostatnią',
+      'pokaż wersję i zaznacz pliki, które zmieniła', 'odznacz te pliki', 'dodaj do porównania albo usuń, a przy porównaniu grup pokaż wersję', 'to samo myszą']);
     const shas = mock.repos.get('garden').versions().versions.map(({ sha }) => sha); // from the newest
     const after = async (key) => {
       await page.keyboard.press(key);
@@ -221,10 +225,60 @@ together('shortcuts', () => {
     };
     await versions(page).nth(1).focus();
     assert.deepEqual([await after('ArrowUp'), await after('ArrowDown'), await after('End'), await after('Home')], [0, 1, 3, 0]);
-    for (const modifier of ['Control', 'Shift']) {
-      await versions(page).nth(2).click({ modifiers: [modifier], position: { x: 200, y: 3 } });
-      assert.deepEqual(await selectedShas(page), [shas[0], shas[2]], modifier);
-      await versions(page).nth(0).click({ position: { x: 200, y: 3 } });
+    const chosen = async (...indexes) => assert.deepEqual(await selectedShas(page), indexes.map((index) => shas[index]));
+    await after('Shift+ArrowDown');
+    await after('Shift+ArrowDown');
+    await chosen(0, 2);
+    await after('Enter');
+    await chosen(2);
+    await waitForFiles(page, 'Zmień');
+    const lines = (await pickedLines(page)).map((line) => line.split('  ')[0]);
+    assert.deepEqual(lines, ['grows.txt', 'rewritten.txt', 'shrinks.txt', 'src/new.mjs', 'old.txt']);
+    await after('Control+Enter');
+    await chosen(2);
+    assert.equal(await pickedLines(page), null);
+    await after('ArrowDown');
+    for (const expected of [[2, 3], [2]]) {
+      await after('Space');
+      await chosen(...expected);
+    }
+    for (const expected of [[0, 2], [2]]) {
+      await versions(page).nth(0).click({ modifiers: ['Shift'], position: { x: 200, y: 3 } });
+      await chosen(...expected);
+    }
+    assert.equal(await pickedLines(page), null, 'comparing picks nothing');
+  });
+
+  test('what the list says about files is true', async (t) => {
+    const { page, files } = await openGarden(shared, t);
+    await button(page, 'skróty').click();
+    const actions = await page.locator('.shortcuts h2:text-is("pliki") + dl dd').allInnerTexts();
+    assert.deepEqual(actions, ['poprzedni, następny plik', 'o ekran w górę, w dół', 'pierwszy, ostatni plik', 'zaznacz plik', 'zaznacz kolejne pliki',
+      'to samo, ale odznacz', 'zaznacz, odznacz plik, cały typ albo pliki zmienione w wersji']);
+    const rows = () => page.locator('.file').evaluateAll((all) => ({
+      at: all.findIndex((row) => row.id === 'pointed'), picked: all.flatMap((row, index) => (row.classList.contains('picked') ? [index] : [])),
+    }));
+    const last = files.length - 1;
+    await page.locator('.files').focus();
+    for (const [key, at, picked] of [
+      ['ArrowDown', 0, []], ['ArrowDown', 1, []], ['ArrowUp', 0, []], ['PageDown', last, []], ['PageUp', 0, []], ['End', last, []], ['Home', 0, []],
+      ['Enter', 0, [0]], ['ArrowDown', 1, [0]], ['Space', 1, [0, 1]], ['Shift+ArrowDown', 2, [0, 1, 2]], ['Shift+ArrowDown', 3, [0, 1, 2, 3]],
+      ['Control+Enter', 3, [0, 1, 2]], ['Control+Shift+ArrowUp', 2, [0, 1]], ['ArrowUp', 1, [0, 1]], ['Control+Space', 1, [0]],
+    ]) {
+      await page.keyboard.press(key);
+      assert.deepEqual(await rows(), { at, picked }, key);
+    }
+    await page.keyboard.press('Escape');
+    for (const [name, place, expected] of [
+      ['a file', page.locator('.file').nth(4), [files[4].path]],
+      ['a type', page.locator('.legend button').getByText('.mjs'), ['src/index.mjs', 'src/new.mjs', 'src/a/b/c/deep.mjs']],
+      ['a version', versions(page).nth(2), ['grows.txt', 'rewritten.txt', 'shrinks.txt', 'src/new.mjs', 'old.txt']],
+    ]) {
+      await place.click();
+      if (name === 'a version') await waitForFiles(page, 'Zmień');
+      assert.deepEqual((await pickedLines(page)).map((line) => line.split('  ')[0]), expected, name);
+      await place.click({ modifiers: ['Control'] });
+      assert.equal(await pickedLines(page), null, `${name}, with Ctrl`);
     }
   });
 

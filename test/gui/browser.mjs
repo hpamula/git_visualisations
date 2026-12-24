@@ -8,8 +8,10 @@ import { comparePaths, startMock } from '../support/mock-server.mjs';
 export const THEMES = ['dark', 'light'];
 export const WIDTHS = [1440, 900];
 
-// Every test has its own server and page, so a few of them may run at once.
-export const together = (name, tests) => describe(name, { concurrency: 4 }, tests);
+const PATIENCE = 15_000; // ms, for whatever should appear: many browsers at once make each of them slow
+
+// Every test has its own server and page, so a few of them may run at once: more of those that mostly wait.
+export const together = (name, tests, concurrency = 4) => describe(name, { concurrency }, tests);
 
 export function setUp() {
   const shared = {};
@@ -27,7 +29,7 @@ export function setUp() {
       await context.close();
       await mock.close();
     });
-    context.setDefaultTimeout(5000);
+    context.setDefaultTimeout(PATIENCE);
     if (storage) await context.addInitScript((value) => localStorage.setItem('git-visualisations', value), JSON.stringify(storage));
     if (view) await context.addInitScript((value) => localStorage.setItem('git-visualisations.view', value), view);
     const page = await context.newPage();
@@ -58,6 +60,19 @@ export const COLOURS = {
 };
 export const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`; // as styles say it
 export const pixel = (hex) => parseInt(hex.slice(1), 16); // as readPixels() does
+
+// The role of the palette that a text is written in, at any theme.
+export const roleOf = (locator) => locator.evaluate((element, roles) => {
+  const probe = document.createElement('i');
+  document.body.append(probe);
+  const { color } = getComputedStyle(element);
+  const found = roles.find((role) => {
+    probe.style.color = `var(--${role})`;
+    return getComputedStyle(probe).color === color;
+  });
+  probe.remove();
+  return found;
+}, ['accent', 'current', 'fg', 'muted']);
 
 // What a file's bar should be coloured with, for the ranking of the mock server.
 export function colorOf(path, ranking = ['txt', 'mjs', 'css', 'html', 'json']) {
@@ -124,9 +139,17 @@ export const selectedShas = (page) => page.locator('.version[aria-selected=true]
 // What an observer of sizes does is there with the next frame, and so is all that is painted.
 export const nextFrame = (page) => page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
 
+// Paints the whole page again. When only a part of it is, a smoothed letter can leave a trace just outside its own box.
+export const repaint = async (page) => {
+  await page.evaluate(() => document.documentElement.style.setProperty('background-color', 'red'));
+  await nextFrame(page);
+  await page.evaluate(() => document.documentElement.style.removeProperty('background-color'));
+  await nextFrame(page);
+};
+
 // For what comes after a while: asks until the answer is as expected.
 export async function eventually(ask, expected, message) {
-  const end = Date.now() + 5000;
+  const end = Date.now() + PATIENCE;
   for (;;) {
     const answer = await ask();
     if (Date.now() > end || isDeepStrictEqual(answer, expected)) return assert.deepEqual(answer, expected, message);
@@ -156,6 +179,26 @@ export async function openGardenComparison(shared, t, options) {
   const files = comparison(repo, repo.commits[0].sha, repo.head);
   return { ...opened, files, indexOf: (path) => files.findIndex((file) => file.path === path) };
 }
+
+// It is compared with another small repository, which has some files of the same names. The list has versions of the first one.
+export async function openGroups(shared, t, options) {
+  const opened = await shared.open(t, {
+    address: '#repo=garden&g1=garden&g2=meadow',
+    prepare: (server) => {
+      server.failRefresh = true;
+      const meadow = server.repos.get('meadow');
+      meadow.commit('Mow', { 'README.md': 900, 'grows.txt': 50, 'scythe.css': 10 });
+      meadow.commit('Rake', { 'grows.txt': 60, 'rake.css': 20 });
+    },
+    ...options,
+  });
+  await waitForFiles(opened.page, 'porównanie grup repo');
+  return opened;
+}
+
+// The lines of the field with picked files; null when there is no field, because nothing is picked or shown.
+export const pickedLines = (page) => page.locator('.selection textarea').evaluate((field) => (
+  field.checkVisibility() ? field.value.split('\n') : null));
 
 // Where a row is on the screen: its left edge, its middle and its right edge.
 export const rowPlace = (page, index) => page.locator('.files').evaluate((list, i) => {
@@ -251,17 +294,19 @@ function rectanglesIn(pixels, width, bg) {
 
 // Checks the squares on the screen, { files, versions }: of `rows`, the first square of those in `picked` is lit, the
 // others have a dot; the second one is there only for those in `lit`, see litRows(). `height` is what the bars of a row
-// take, or a name from the table.
+// take, or a name from the table. `frame` is the height of these rows when their list has the frame of the focus: its left side
+// lies before the squares of versions, while files have it out of their rows.
 export async function checkSquares(page, lists, message = '') {
   const painted = await paintedBefore(page, Object.fromEntries(Object.entries(lists).map(([kind, { rows }]) => [kind, rows])));
-  const [white, grey] = ['fg', 'muted'].map((role) => pixel(COLOURS[painted.theme][role]));
-  for (const [kind, { rows, height, picked = [], lit = [] }] of Object.entries(lists)) {
+  const [white, grey, blue] = ['fg', 'muted', 'accent'].map((role) => pixel(COLOURS[painted.theme][role]));
+  for (const [kind, { rows, height, picked = [], lit = [], frame = 0 }] of Object.entries(lists)) {
     const edge = kind === 'files' ? 0 : 12;
     const at = ([left, ...others], more = 0) => [edge + more + left, ...others];
     rows.forEach((index, i) => {
       const expected = [
         picked.includes(index) ? [white, ...at(SQUARES[height].lit)] : [grey, ...at(SQUARES[height].dot)],
         ...(lit.includes(index) ? [[white, ...at(SQUARES[height].lit, SECOND)]] : []),
+        ...(frame && kind === 'versions' ? [[blue, 0, 0, 2, frame]] : []),
       ].sort((a, b) => a[2] - b[2] || a[1] - b[1]);
       assert.deepEqual(painted[kind][i], expected, `${message}: ${kind}, row ${index}, ${height}`);
     });

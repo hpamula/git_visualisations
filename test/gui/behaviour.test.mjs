@@ -9,9 +9,10 @@ const refreshed = (page) => page.locator('.refresh span').filter({ hasText: /^st
 const returnToTab = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const isRefresh = (request) => request.endsWith('/refresh');
 
-// The lists have no frame around what has the focus: only the second square of the row is lit, and its bar stays as it is.
+// After Tab, a list with the focus has a frame as a whole, and the place in it is shown by the second square of a row: the
+// row has no frame of its own, and its bar stays as it is.
 async function checkPlaceOfFocus(page, view) {
-  const { kind, index, isPicked, isInSight, outlines, bars } = await page.evaluate(() => {
+  const { kind, index, frame, isPicked, isInSight, outlines, frames, bars } = await page.evaluate(() => {
     const element = document.activeElement;
     const list = element.closest('.files, .versions');
     const row = element === list ? document.getElementById('pointed') : element;
@@ -19,15 +20,19 @@ async function checkPlaceOfFocus(page, view) {
     return {
       kind: list.classList[0],
       index: [...list.querySelectorAll('.file, .version')].indexOf(row),
+      frame: box.height,
       isPicked: row.ariaSelected === 'true',
       isInSight: box.top >= view.top && box.bottom <= view.bottom,
       outlines: [element, list, row].map((one) => getComputedStyle(one).outlineStyle),
+      frames: [...document.querySelectorAll('.marked')].map((one) => [one.contains(list), getComputedStyle(one, '::after')])
+        .filter(([, { content }]) => content !== 'none').map(([isOwn, { border }]) => [isOwn, border]),
       bars: [...row.querySelectorAll('.part')].map((part) => getComputedStyle(part).backgroundColor),
     };
   });
   assert.deepEqual([isInSight, outlines, bars.includes(rgb(COLOURS.dark.fg))], [true, Array(3).fill('none'), false], kind);
+  assert.deepEqual(frames, [[true, `2px solid ${rgb(COLOURS.dark.accent)}`]], `${kind}: a frame around this list only`);
   const height = view === 'bars' ? 5 : { files: 'a file with a name', versions: 'a version with a name' }[kind];
-  await checkSquares(page, { [kind]: { rows: [index], height, picked: isPicked ? [index] : [], lit: [index] } }, 'the focus');
+  await checkSquares(page, { [kind]: { rows: [index], height, picked: isPicked ? [index] : [], lit: [index], frame } }, 'the focus');
 }
 
 together('behaviour', () => {
@@ -182,11 +187,16 @@ together('behaviour', () => {
     await pickedNow(2);
     await versions(page).nth(4).locator('.check').click();
     await pickedNow(2, 4);
-    await versions(page).nth(1).click({ modifiers: ['Control'] });
-    await pickedNow(1, 4);
-    await versions(page).nth(6).click({ modifiers: ['Shift'] });
-    await pickedNow(1, 6);
+    for (const [index, ...expected] of [[1, 1, 4], [6, 1, 6]]) {
+      await versions(page).nth(index).click({ modifiers: ['Shift'] });
+      await pickedNow(...expected);
+    }
     await waitForFiles(page, '→');
+    // With Ctrl a click takes files away, versions stay as they are.
+    for (const index of [6, 9]) {
+      await versions(page).nth(index).click({ modifiers: ['Control'] });
+      await pickedNow(1, 6);
+    }
     assert.match(await title(page).innerText(), new RegExp(`${shas[6].slice(0, 8)}[^]*→[^]*${shas[1].slice(0, 8)}`));
     assert.equal(await hash(page), `#repo=landscape&v=${shas[1]},${shas[6]}`);
 

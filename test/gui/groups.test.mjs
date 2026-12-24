@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkSquares, COLOURS, eventually, GUTTER, litRows, pickOption, pickView, pixel, pointAtNothing, readPixels, rgb, rowPlace, selectedShas, setUp,
+  checkSquares, COLOURS, eventually, GUTTER, litRows, pickedLines, pickOption, pickView, pixel, pointAtNothing, readPixels, rgb, rowPlace, selectedShas, setUp,
   THEMES, title, together, touchedVersions, versions, waitForFiles,
 } from './browser.mjs';
 
@@ -249,13 +249,15 @@ together('two groups of repositories', () => {
     assert.deepEqual(await selectedShas(page), [shas.south[2]]);
     assert.ok((await hash(page)).endsWith(`&g1=north&g2=south@${shas.south[2]},east`), await hash(page));
     assert.ok(!(await labels(page)).some((text) => text.includes('south.css')), 'the whole version is replaced');
-    // Two versions of one member are never compared here: a dot or Ctrl also only changes the version.
+    // Two versions of one member are never compared here: a dot or Shift also only changes the version.
     await versions(page).nth(1).locator('.check').click();
     await eventually(app, '~ app.mjs, 4.9 KB → 5.9 KB south + 2.0 KB east');
     assert.deepEqual(await selectedShas(page), [shas.south[1]]);
-    await versions(page).nth(2).click({ modifiers: ['Control'] });
+    await versions(page).nth(2).click({ modifiers: ['Shift'] });
     await eventually(app, '~ app.mjs, 4.9 KB → 3.9 KB south + 2.0 KB east');
     assert.deepEqual(await selectedShas(page), [shas.south[2]]);
+    await versions(page).nth(0).click({ modifiers: ['Control'] });
+    assert.deepEqual(await selectedShas(page), [shas.south[2]], 'Ctrl changes only what is picked');
 
     // Another member has a list and a choice of its own; the comparison stays on the screen.
     const files = () => mock.requests.filter((request) => request.includes('/files/')).length;
@@ -470,22 +472,21 @@ together('groups and what is new', () => {
   test('picked files stay for as long as groups are compared, with the names of repositories', async (t) => {
     const { page, problems } = await open(t, { address });
     await waitForFiles(page, GROUPS);
-    const lines = () => page.locator('.selection').evaluate((field) => (field.checkVisibility() ? field.querySelector('textarea').value.split('\n') : null));
     for (const index of [6, 0, 3]) {
       const { x, y } = await rowPlace(page, index);
       await page.mouse.click(x + 300, y);
     }
-    assert.deepEqual(await lines(), ['~ app.mjs  4.9 KB → 5.9 KB south + 2.0 KB east', 'README.md  1000 B, identyczny',
+    assert.deepEqual(await pickedLines(page), ['~ app.mjs  4.9 KB → 5.9 KB south + 2.0 KB east', 'README.md  1000 B, identyczny',
       '− lib/old-name.mjs  2.9 KB  taka sama treść: lib/new-name.mjs']);
     await groupButton(page, 'north', 1).click();
     await waitForFiles(page, 'South gets');
-    assert.equal(await lines(), null, 'one version is another place');
+    assert.equal(await pickedLines(page), null, 'one version is another place');
     await groupButton(page, 'north', 1).click();
     await waitForFiles(page, GROUPS);
     const { x, y } = await rowPlace(page, 0);
     await page.mouse.click(x + 300, y);
     await groupButton(page, 'east', 2).click();
-    await eventually(lines, ['~ app.mjs  4.9 KB → 5.9 KB'], 'another member is not another place');
+    await eventually(() => pickedLines(page), ['~ app.mjs  4.9 KB → 5.9 KB'], 'another member is not another place');
     assert.deepEqual(problems, []);
   });
 

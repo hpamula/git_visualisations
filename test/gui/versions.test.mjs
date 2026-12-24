@@ -290,7 +290,7 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
-  test('two versions are chosen with the squares, or with Ctrl and a click anywhere on the row', async (t) => {
+  test('two versions are chosen with the squares, or with Shift and a click anywhere on the row', async (t) => {
     const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     const shas = mock.repos.get('landscape').versions().versions.map(({ sha }) => sha);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
@@ -315,11 +315,18 @@ together('bars of versions', () => {
     await chosen(12);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[12]));
 
-    await page.keyboard.down('Control');
-    await click(70, 250);
-    await page.keyboard.up('Control');
+    const withKey = async (key, index) => {
+      await page.keyboard.down(key);
+      await click(index, 250);
+      await page.keyboard.up(key);
+    };
+    await withKey('Shift', 70);
     await chosen(12, 70);
     await waitForFiles(page, '→');
+    for (const key of ['Control', 'Meta']) for (const index of [70, 40]) {
+      await withKey(key, index);
+      await chosen(12, 70); // that takes away the files which the version changed
+    }
     const files = comparison(mock.repos.get('landscape'), shas[70], shas[12]);
     assert.equal(await page.locator('.file').count(), files.filter(({ status }) => status !== 'same').length);
     await click(30, 38);
@@ -573,12 +580,15 @@ together('bars of versions', () => {
     const { mock, page } = await shared.open(t, { address: '#repo=meadow', prepare: (server) => { server.failRefresh = true; } });
     await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
     const [answered, held] = [Promise.withResolvers(), Promise.withResolvers()];
+    let isFirst = true;
     await page.route('**/garden/sizes', async (route) => { // an answer that is on its way while files are fetched
+      if (!isFirst) return route.continue();
+      isFirst = false;
       const response = await route.fetch();
       answered.resolve();
       await held.promise;
-      await route.fulfill({ response });
-    }, { times: 1 });
+      return route.fulfill({ response });
+    });
     await page.locator('.repos').getByText('garden').click();
     await waitForFiles(page, 'Hostile');
     await answered.promise;

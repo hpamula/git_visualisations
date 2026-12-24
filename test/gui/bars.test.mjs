@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   checkSquares, colorOf, COLOURS, comparison, GUTTER, headerHeight, inComparison, inOneVersion, nextFrame, openGardenComparison, pickOption, pickView,
-  pointAtNothing, readPixels, rgb, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+  pointAtNothing, readPixels, rgb, roleOf, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -490,11 +490,12 @@ together('bars', () => {
   test('the legend: a sample and a name for each colour', async (t) => {
     const { page } = await shared.open(t, { address: '#repo=garden' });
     await waitForFiles(page, 'Hostile');
-    const legend = () => page.locator('.legend > span').evaluateAll((items) => items.map((item) => (
-      [item.textContent, getComputedStyle(item).color, getComputedStyle(item.firstChild).backgroundColor])));
-    const { fg, ext1, ext2, ext3, ext4, ext5, muted } = COLOURS.dark;
-    const expected = [['.txt', ext1], ['.mjs', ext2], ['.css', ext3], ['.html', ext4], ['.json', ext5], ['pozostałe', muted]]
-      .map(([name, colour]) => [name, rgb(fg), rgb(colour)]);
+    const legend = async () => Promise.all((await page.locator('.legend > *').all()).map(async (item) => (
+      [await item.textContent(), await roleOf(item), await item.locator('.part').evaluate((sample) => getComputedStyle(sample).backgroundColor)])));
+    const { ext1, ext2, ext3, ext4, ext5, muted } = COLOURS.dark;
+    // A click picks the files of a type, so those that this version does not have are in the other colour.
+    const expected = [['.txt', 'accent', ext1], ['.mjs', 'accent', ext2], ['.css', 'current', ext3], ['.html', 'accent', ext4],
+      ['.json', 'current', ext5], ['pozostałe', 'accent', muted]].map(([name, role, colour]) => [name, role, rgb(colour)]);
     assert.deepEqual(await legend(), expected);
     await pickView(page, 'names');
     assert.deepEqual(await legend(), expected);
@@ -506,16 +507,23 @@ together('bars', () => {
     assert.equal(await page.locator('.file').count(), 0);
     await waitForFiles(page, 'Hostile');
     const asked = () => mock.requests.filter((request) => request.endsWith('/extensions')).length;
+    const legend = () => page.locator('.legend > *').allInnerTexts();
+    const first = ['.txt', '.mjs', '.css', '.html', '.json', 'pozostałe'];
+    assert.deepEqual(await legend(), first);
     mock.extensions = ['mjs'];
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
+    assert.deepEqual([await legend(), asked()], [first, 1]);
+    // Another repository has its own ones; the first one keeps those that it had.
     await page.locator('.repos').getByText('landscape').click();
     await page.locator('.file').nth(100).waitFor();
-    assert.equal(asked(), 1);
-    assert.equal(await page.locator('.legend > span').count(), 6);
+    assert.deepEqual([await legend(), asked()], [['.mjs', 'pozostałe'], 2]);
+    await page.locator('.repos').getByText('garden').click();
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual([await legend(), asked()], [first, 2]);
     await page.reload();
-    await page.locator('.file').nth(100).waitFor();
-    assert.deepEqual(await page.locator('.legend > span').allInnerTexts(), ['.mjs', 'pozostałe']);
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await legend(), ['.mjs', 'pozostałe']);
   });
 
   test('without the ranking files are still shown, and it is asked for again', async (t) => {
@@ -524,7 +532,7 @@ together('bars', () => {
     });
     await waitForFiles(page, 'Hostile');
     assert.equal(await page.locator('.files .part:not(.muted)').count(), 0);
-    assert.equal(await page.locator('.legend > span').count(), 0);
+    assert.equal(await page.locator('.legend > *').count(), 0);
     mock.fail('/extensions');
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');

@@ -343,7 +343,7 @@ together('what is picked stands out for as long as it is picked', () => {
       assert.deepEqual(await touchedVersions(page), white, message);
       assert.deepEqual([await litRows(page, 'files'), await litRows(page, 'versions')], [files, others], message);
       await checkMarks(page, 'versions', { picked: white, pointed: file === undefined ? [] : others }, message);
-      await checkMarks(page, 'files', { pointed: version === undefined ? [] : files }, message);
+      await checkMarks(page, 'files', { picked: [first, second].toSorted((a, b) => a - b), pointed: version === undefined ? [] : files }, message);
     };
     const picture = async () => {
       await nextFrame(page);
@@ -392,12 +392,23 @@ together('what is picked stands out for as long as it is picked', () => {
     await refreshed();
     await page.setViewportSize({ width: 1440, height: 400 }); // too low for all versions
     const picked = new Set();
+    // Files that are not picked yet are added with a click, the others are taken away with Ctrl.
     const toggle = async (...names) => {
       for (const name of names) {
         const { paths } = await relationsIn(page, repo);
+        const isPicked = picked.has(name);
+        if (isPicked) await page.keyboard.down('Control');
         await clickFile(page, paths.indexOf(name));
+        if (isPicked) await page.keyboard.up('Control');
         if (!picked.delete(name)) picked.add(name);
       }
+    };
+    // A click on a version picks the files that it changed, too.
+    const openVersion = async (index, subject) => {
+      await versions(page).nth(index).click();
+      await waitForFiles(page, subject);
+      const { sha } = repo.versions().versions[index];
+      for (const { path } of repo.differences()[repo.commits.findIndex((commit) => commit.sha === sha)]) picked.add(path);
     };
     const firstSquares = () => page.locator('.file').evaluateAll((rows, white) => (
       rows.flatMap((row, index) => (getComputedStyle(row, '::before').backgroundColor === white ? [index] : []))), WHITE);
@@ -409,32 +420,34 @@ together('what is picked stands out for as long as it is picked', () => {
       assert.deepEqual(await firstSquares(), paths.flatMap((path, index) => (picked.has(path) ? [index] : [])), `${message}: first squares`);
       assert.deepEqual([await litRows(page, 'files'), await litRows(page, 'versions')], [[], []], `${message}: second squares`);
       await checkMarks(page, 'versions', { picked: white }, message);
-      await checkMarks(page, 'files', {}, message);
+      await checkMarks(page, 'files', { picked: paths.flatMap((path, index) => (picked.has(path) ? [index] : [])) }, message);
       return white.length;
     };
 
     await toggle('apple.txt', 'plum.css');
-    assert.ok(await check('two files') > 20);
-    await versions(page).nth(30).click();
-    await waitForFiles(page, 'Day 29');
+    const two = await check('two files');
+    assert.ok(two > 20);
+    await openVersion(30, 'Day 29');
+    assert.deepEqual([...picked], ['apple.txt', 'plum.css', 'jam/pear.txt']);
+    const three = await check('an older version, with the file that it changed');
     await toggle('cherry.txt');
-    const three = await check('an older version, with one more file');
-    await versions(page).nth(0).click();
-    await waitForFiles(page, 'Day 59');
+    const four = await check('and with one more file');
+    assert.ok(two < three && three < four);
+    await openVersion(0, 'Day 59');
     assert.equal(await page.locator('.file').count(), 4);
-    assert.equal(await check('a version without it'), three, 'its commits are still white');
+    assert.equal(await check('a version without it'), four, 'its commits are still white');
     await versions(page).nth(30).locator('.check').click();
     await waitForFiles(page, '→');
     await check('two versions');
     for (const option of ['wszystkie', 'tak', 'największe', 'często zmieniane', 'liniowa', 'nie', 'różnice']) {
       await pickOption(page, option);
-      assert.equal(await check(option), three);
+      assert.equal(await check(option), four);
     }
     await page.goBack();
     await waitForFiles(page, 'Day 59');
     await check('back to one version');
     await toggle('plum.css');
-    assert.ok(await check('one file less') < three);
+    assert.ok(await check('one file less') < four);
     for (const key of ['+', '+', '0']) {
       await page.keyboard.press(key);
       await check(`after ${key}`);
@@ -447,7 +460,7 @@ together('what is picked stands out for as long as it is picked', () => {
     await check('news');
     // In another session as well, for the place is the same.
     mock.logOut();
-    await versions(page).nth(1).click();
+    await versions(page).nth(1).click(); // it changed only apple.txt, which is picked already
     await page.locator('main input').fill(mock.password);
     await page.locator('main input').press('Enter');
     await waitForFiles(page, 'News about apples');
