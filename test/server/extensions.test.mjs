@@ -133,6 +133,17 @@ describe('GET /api/extensions', { concurrency: 4 }, () => {
     await check(own, 'own');
   });
 
+  test('of the repositories that are asked for', async (t) => {
+    const server = await serve(t, { one: ['a.ts', 'b.ts'], two: ['a.py', 'b.css'], three: ['a.md'] });
+    const ids = Object.fromEntries((await server.get('/api/repos')).json.repos.map(({ id, name }) => [name, id]));
+    const ask = async (...names) => (await server.get(`/api/extensions?${names.map((name) => `repo=${encodeURIComponent(ids[name] ?? name)}`).join('&')}`));
+    assert.deepEqual((await ask('one')).json, { extensions: ['ts'] });
+    assert.deepEqual((await ask('two', 'one')).json, { extensions: ['ts', 'css', 'py'] });
+    assert.deepEqual((await ask('three', 'three', 'two')).json, { extensions: ['md', 'css', 'py'] }, 'one asked for twice counts once');
+    const { status, json } = await ask('one', 'nobody');
+    assert.deepEqual([status, json.error.code], [404, 'not_found']);
+  });
+
   test('needs a session and only answers GET', async (t) => {
     const server = await serve(t, { demo: ['a.ts'] });
     const { status, json } = await send(server.port, { path: '/api/extensions' });

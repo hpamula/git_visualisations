@@ -189,6 +189,14 @@ export function makeRepo(dir) {
   return commits;
 }
 
+/** A repository with the given commits, each as for Stream.commit(). Returns the ids of the named ones. */
+export function makeHistory(dir, commits) {
+  init(dir);
+  const stream = new Stream();
+  for (const commit of commits) stream.commit({ ref: 'refs/heads/main', subject: commit.name, ...commit });
+  return stream.importInto(dir);
+}
+
 /** A plain repository of the given size. Returns the id of its newest commit. */
 export function makeLargeRepo(dir, { files = 3000, commits = 2000 } = {}) {
   init(dir);

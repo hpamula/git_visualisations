@@ -13,14 +13,35 @@ export function el(tag, attributes = {}, ...children) {
 export const button = (text, onclick, attributes = {}) =>
   el('button', { type: 'button', onclick, ...attributes }, text);
 
-// A row of plain captions, one of them picked. `options` is [[value, caption], ...].
+// Puts a slash between things to choose from.
+export const slashed = (items) => items.flatMap((item, index) =>
+  index ? [el('span', { class: 'slash', 'aria-hidden': 'true' }, '/'), item] : [item]);
+
+// A row of plain captions, one of them picked. `options` is [[value, caption], ...]. A click on the picked one does
+// nothing.
 export function choice(label, options, onPick) {
-  const buttons = new Map(options.map(([value, caption]) => [value, button(caption, () => onPick(value))]));
-  const element = el('div', { class: 'choice', role: 'group', 'aria-label': label }, ...buttons.values());
+  let current;
+  const buttons = new Map(options.map(([value, caption]) => (
+    [value, button(caption, () => { if (value !== current) onPick(value); })])));
+  const element = el('div', { class: 'choice', role: 'group', 'aria-label': label }, ...slashed([...buttons.values()]));
   const set = (picked) => {
+    current = picked;
     for (const [value, item] of buttons) item.setAttribute('aria-pressed', String(value === picked));
   };
   return { element, set };
+}
+
+// With Ctrl, or Command, a click or a key takes away what it adds otherwise.
+export const isRemoving = (event) => event.ctrlKey || event.metaKey;
+
+// Rows are thin, so the button of the mouse may go up on the next one, and then the click belongs to neither
+// of them. It means the row where the button went down, unless the pointer went further away.
+export function followPresses(element) {
+  let pressed = null; // the last pointerdown
+  element.addEventListener('pointerdown', (event) => { pressed = event; });
+  const isDragged = (event) => Boolean(pressed)
+    && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 3;
+  return { isDragged, targetOf: (event) => (pressed && !isDragged(event) ? pressed.target : event.target) };
 }
 
 // Makes characters that would hide, break or reorder a name visible: control characters and line

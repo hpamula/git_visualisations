@@ -3,7 +3,9 @@
   --dark-bg: #000000;
   --dark-fg: #e8e8e8;
   --dark-muted: #7d7d7d;
-  --dark-accent: #4da3ff; /* also the most popular extension */
+  --dark-accent: #4da3ff; /* what can be clicked, and nothing else */
+  --dark-current: #f07ac8; /* what can be clicked, but would change nothing */
+  --dark-ext1: #3fd9c0;
   --dark-ext2: #dccb14;
   --dark-ext3: #d54e03;
   --dark-ext4: #b73ed7;
@@ -15,6 +17,8 @@
   --light-fg: #1a1a1a;
   --light-muted: #707070;
   --light-accent: #0b62c4;
+  --light-current: #9a1669;
+  --light-ext1: #045e62;
   --light-ext2: #819500;
   --light-ext3: #832d00;
   --light-ext4: #741e83;
@@ -29,6 +33,8 @@
   --fg: var(--light-fg);
   --muted: var(--light-muted);
   --accent: var(--light-accent);
+  --current: var(--light-current);
+  --ext1: var(--light-ext1);
   --ext2: var(--light-ext2);
   --ext3: var(--light-ext3);
   --ext4: var(--light-ext4);
@@ -43,6 +49,8 @@
   --fg: var(--dark-fg);
   --muted: var(--dark-muted);
   --accent: var(--dark-accent);
+  --current: var(--dark-current);
+  --ext1: var(--dark-ext1);
   --ext2: var(--dark-ext2);
   --ext3: var(--dark-ext3);
   --ext4: var(--dark-ext4);
@@ -70,7 +78,7 @@ html {
 
 body {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
 }
@@ -82,7 +90,7 @@ body {
 }
 
 ::selection {
-  background-color: var(--accent);
+  background-color: var(--fg);
   color: var(--bg);
 }
 
@@ -90,8 +98,24 @@ body {
   outline: none;
 }
 
-:focus-visible {
+/* Only while moving with Tab, see app.mjs. It lies over the backgrounds of what comes next. A list gets the frame as a
+   whole, squares show the place in it, so it leaves its last row free. */
+:root[data-tabbing] :is(button, input, textarea, .shortcuts):focus {
+  position: relative;
+  z-index: 1;
   outline: 2px solid var(--accent);
+}
+
+:root[data-tabbing] .marked:focus-within::after {
+  content: '';
+  position: absolute;
+  inset: -3px 0 -2px -6px;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+:root[data-tabbing] #panel .marked:focus-within::after {
+  left: 0;
 }
 
 /* ---- Scrollbars */
@@ -125,7 +149,7 @@ input {
   border: 0;
   border-radius: 0;
   background-color: var(--bg);
-  color: var(--fg);
+  color: var(--accent);
   caret-color: var(--accent);
   font: inherit;
 }
@@ -139,13 +163,41 @@ button:hover {
   text-decoration: underline;
 }
 
-button[aria-pressed='false'] {
-  color: var(--muted);
+/* The same two colours everywhere: --accent for what can be clicked, --current when a click would change nothing.
+   Other texts are never in these colours. */
+button[aria-pressed='true'],
+button[aria-disabled='true'],
+button:disabled {
+  color: var(--current);
+  cursor: default;
+  text-decoration: none;
 }
 
-button[aria-pressed='true'],
-button[aria-expanded='true'] {
-  color: var(--accent);
+/* For what adds files to the picked ones: a click alone changes nothing when they are all picked already, a click
+   with Ctrl when none of them is, see app.mjs. While they are locked, neither does. The cursor and the line under a type
+   tell the same. */
+.version,
+.file,
+.types button {
+  --click: var(--accent);
+  --cursor: pointer;
+  --line: underline;
+}
+
+.version.idle,
+.file.picked,
+.types button.full,
+.files.locked .file,
+:root[data-removing] :is(.version, .file, .types button) {
+  --click: var(--current);
+  --cursor: default;
+  --line: none;
+}
+
+:root[data-removing] :is(.versions:not(.locked) .touched, .files:not(.locked) .picked, .types button:not(.bare)) {
+  --click: var(--accent);
+  --cursor: pointer;
+  --line: underline;
 }
 
 input[type='text'],
@@ -164,7 +216,7 @@ input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus {
   box-shadow: inset 0 0 0 100px var(--bg);
-  -webkit-text-fill-color: var(--fg);
+  -webkit-text-fill-color: var(--accent);
 }
 
 input[type='range'] {
@@ -201,7 +253,11 @@ input[type='range']::-moz-range-thumb {
 
 .choice {
   display: flex;
-  gap: 4px 12px;
+  gap: 5px;
+}
+
+.slash {
+  color: var(--muted);
 }
 
 /* ---- Panel */
@@ -209,22 +265,58 @@ input[type='range']::-moz-range-thumb {
 #panel {
   display: flex;
   flex-direction: column;
+  width: 320px;
   min-height: 0;
   border-right: 1px solid var(--muted);
 }
 
 .repos {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
   max-height: 30vh;
   overflow-y: auto;
   padding: 12px 12px 6px;
 }
 
-.repos button {
-  max-width: 100%;
+.repo {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.repo button {
   overflow-wrap: anywhere;
+}
+
+/* To which group of a comparison a repository belongs. */
+.groups {
+  display: flex;
+  flex: none;
+  align-items: start; /* next to the first line of a long name */
+  gap: 4px;
+}
+
+.groups button {
+  width: 18px;
+  text-align: center;
+}
+
+/* These can be taken back, so they stay in the colour of what can be clicked. */
+.groups button[aria-pressed='true'] {
+  outline: 2px solid var(--removed);
+  outline-offset: -2px;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.groups .second[aria-pressed='true'] {
+  outline-color: var(--added);
+}
+
+.heading.repo {
+  justify-content: end;
 }
 
 .refresh {
@@ -239,53 +331,85 @@ input[type='range']::-moz-range-thumb {
 
 .versions {
   position: relative;
-  flex: 1;
-  min-height: 80px;
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
 }
 
-/* Rows out of sight cost nothing: 42 px is a row with one line of details. */
-.version {
+/* The browser skips groups out of sight. 48 px is a row with one line of details. */
+.versions .group {
   content-visibility: auto;
-  contain-intrinsic-height: auto 42px;
+  contain-intrinsic-height: auto calc(var(--members) * 48px);
+}
+
+.versions[data-view='bars'] .group {
+  contain-intrinsic-height: none; /* what the other view remembers is of no use here */
+  height: calc(var(--members) * var(--row));
+}
+
+.version {
   position: relative;
-  padding: 4px 8px 4px 34px;
-  cursor: pointer;
+  padding: 4px 8px 5px 36px;
+  cursor: var(--cursor);
   user-select: none;
 }
 
-.version:focus-visible {
-  outline-offset: -2px;
-}
-
-/* The whole left strip of a row is the check box; only the square is drawn. */
-.check {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 34px;
-}
-
-.check::before {
+/* Two squares before every row of both lists, see placeSquares(). The first one shows what is picked, the second one what
+   is pointed at, also with keys, so a row needs no other sign of the focus. The second one is lit also for everything in
+   the other list that has to do with it. */
+.file::before,
+.file::after,
+.check::before,
+.check::after {
   content: '';
   position: absolute;
-  top: 7px;
-  left: 12px;
-  width: 12px;
-  height: 12px;
-  border: 1px solid var(--muted);
+  top: var(--lit-top);
+  left: calc(var(--edge) + var(--lit-left));
+  width: var(--lit-width);
+  height: var(--lit-height);
+  background-color: var(--fg);
 }
 
-.check:hover::before {
-  border-color: var(--accent);
+.file:not(.picked)::before,
+.version:not([aria-selected='true']) .check:not(:hover)::before {
+  top: var(--dot-top);
+  left: calc(var(--edge) + var(--dot-left));
+  width: var(--dot-width);
+  height: var(--dot-height);
+  background-color: var(--muted);
 }
 
-.version[aria-selected='true'] .check::before {
-  border-color: var(--accent);
+.version:not([aria-selected='true']) .check:hover::before {
   background-color: var(--accent);
 }
 
-.version[aria-selected='true'] .subject {
-  color: var(--accent);
+.file::after,
+.check::after {
+  left: calc(var(--edge) + 11px);
+}
+
+.file:not(#pointed, .related)::after,
+.version:not(.aimed, .related) .check::after {
+  display: none;
+}
+
+.files {
+  --edge: 0px;
+}
+
+.versions {
+  --edge: 12px;
+}
+
+/* A click on the whole strip with the squares adds a version to a comparison. */
+.check {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 36px;
+}
+
+.version .subject {
+  color: var(--click);
 }
 
 .subject {
@@ -308,10 +432,53 @@ input[type='range']::-moz-range-thumb {
   overflow-wrap: anywhere;
 }
 
+/* The bar of a version is as long as the whole repository was large. */
+.total {
+  display: flex;
+  height: 3px;
+  margin-top: 2px;
+}
+
+.version .part {
+  background-color: var(--click);
+}
+
+/* Bars alone, in rows as high as those of files. */
+.versions[data-view='bars'] .version {
+  height: var(--row);
+  padding: 0 8px 1px 36px;
+}
+
+.versions[data-view='bars'] .subject,
+.versions[data-view='bars'] .details {
+  display: none;
+}
+
+.versions[data-view='bars'] .total {
+  height: calc(var(--row) - 1px);
+  margin-top: 0;
+}
+
+/* It changed a picked file. */
+.version.touched .part {
+  background-color: var(--fg);
+}
+
+/* What the clone lacks. */
+.note {
+  flex: none;
+  padding: 8px 12px 0;
+  color: var(--muted);
+}
+
 .settings {
   display: flex;
-  justify-content: space-between;
+  gap: 12px;
   padding: 10px 12px;
+}
+
+.settings > :first-child {
+  margin-right: auto;
 }
 
 /* ---- Colours */
@@ -338,7 +505,7 @@ input[type='range']::-moz-range-thumb {
   color: var(--muted);
 }
 
-.heading span:not(:first-child) {
+.color.heading span:not(:first-child) {
   grid-column: span 2;
 }
 
@@ -348,7 +515,7 @@ input[type='range']::-moz-range-thumb {
 
 .swatch {
   height: 14px;
-  border: 1px solid var(--muted);
+  border: 1px solid var(--accent);
 }
 
 .swatch[aria-expanded='true'] {
@@ -367,9 +534,36 @@ input[type='range']::-moz-range-thumb {
   color: var(--muted);
 }
 
+/* ---- Shortcuts */
+
+.shortcuts {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 10px 12px 2px;
+  outline-offset: -2px;
+}
+
+.shortcuts h2 {
+  color: var(--muted);
+  font: inherit;
+}
+
+.shortcuts dl {
+  display: grid;
+  grid-template-columns: 90px minmax(0, 1fr);
+  gap: 0 10px;
+  margin: 0 0 8px;
+}
+
+.shortcuts dd {
+  margin: 0;
+}
+
 /* ---- Main view */
 
 #view {
+  position: relative;
+  grid-column: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -377,12 +571,24 @@ input[type='range']::-moz-range-thumb {
   padding-left: 12px;
 }
 
+/* How far a comparison of groups has come. */
+.progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  background-color: var(--fg);
+}
+
 header {
   padding: 12px 12px 10px 0;
 }
 
-/* Scrolls when there is little room, so that the name of a file below it is always in sight. */
+/* Scrolls when there is little room, so that the name of a file below it is always in sight. The frame around a button
+   with the focus is 2 px wide, and what sticks out would be cut off. */
 .about {
+  margin: -2px;
+  padding: 2px;
   max-height: 30vh;
   overflow-y: auto;
 }
@@ -410,7 +616,12 @@ header {
   overflow-wrap: anywhere;
 }
 
-/* Two versions share the place; a short subject leaves the rest to the other one. */
+/* Two versions share the place, so the switches make room for them in wider windows, too; a short subject leaves the rest to
+   the other one. */
+.left:has(> .pair) {
+  flex-basis: 480px;
+}
+
 .pair {
   display: grid;
   grid-template-columns: minmax(58px, max-content) auto minmax(58px, max-content);
@@ -418,19 +629,28 @@ header {
 }
 
 .what:empty,
-.status:empty,
 .facts > :empty {
   display: none;
 }
 
+/* Room for the text about loading is always there, so that it does not make the title longer by a line. In the same way
+   the number of picked files does not move the buttons after it. */
 .status {
   flex: none;
 }
 
+[data-room]::after {
+  content: attr(data-room);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
 .options {
   display: flex;
-  flex: none;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 0 16px;
   margin-left: auto;
   white-space: nowrap;
   color: var(--muted);
@@ -470,7 +690,7 @@ header {
 
 .facts .changed,
 .sign.changed {
-  color: var(--accent);
+  color: var(--fg);
 }
 
 /* The colours of extensions: a sample and its name. */
@@ -482,7 +702,27 @@ header {
   color: var(--fg);
 }
 
-.legend span {
+.legend.types {
+  gap: 0 4px;
+}
+
+.legend button {
+  padding: 0 4px;
+  color: var(--click);
+  cursor: var(--cursor);
+}
+
+.legend button:hover {
+  text-decoration: var(--line);
+}
+
+.legend button[aria-pressed='true'] {
+  outline: 2px solid var(--own);
+  outline-offset: -2px;
+}
+
+.legend span,
+.legend button {
   overflow-wrap: anywhere;
 }
 
@@ -496,9 +736,10 @@ header {
 
 /* The file that is pointed at. A hidden text as long as the longest one in the list lies in the same place,
    so that the header is always high enough and never moves the bars. Lines break after any character:
-   then the longest text also has the most lines. */
+   then the longest text also has the most lines. A version takes one line, its subject gives way. */
 .pointed {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 18px;
   white-space: break-spaces;
   line-break: anywhere;
@@ -516,10 +757,88 @@ header {
   color: var(--muted);
 }
 
-.files {
+.one-line {
+  display: flex;
+  overflow: hidden;
+  white-space: pre;
+}
+
+/* The subject gives way first, then the tags at the end; the date and the size stay. */
+.one-line .subject {
+  flex: 0 1000 auto;
+  min-width: 12ch;
+}
+
+.one-line .size {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The picked files. They take room from the end of the list, so the bars do not move under the pointer. The
+   buttons are at the bottom, so they do not move either. In a low window the text gives way first, down to
+   one line. */
+.selection {
+  display: flex;
+  flex-direction: column-reverse;
+  flex: 0 1000 auto;
+  gap: 4px;
+  min-height: 71px;
+  padding: 8px 12px 12px 0;
+  border-top: 1px solid var(--muted);
+}
+
+.selection:not(:has(textarea:not([hidden]))) {
+  min-height: 38px;
+}
+
+.selection textarea {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow-x: scroll; /* always: one that appears later covers the last line */
+  background-color: var(--bg);
+  color: var(--accent); /* a click on a line shows the file */
+  line-height: 18px;
+  resize: none;
+}
+
+.marked {
+  position: relative;
+  display: flex;
+  flex: 1 1 60px;
+  flex-direction: column;
+  min-height: 0;
+}
+
+#panel .marked {
   flex: 1;
+  min-height: 80px;
+}
+
+/* Over the scrollbar: where in the whole list the rows are that stand out. */
+.marks {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 10px;
+  pointer-events: none;
+}
+
+.marks span {
+  position: absolute;
+  width: 4px;
+  background-color: var(--fg);
+}
+
+.marks .of-pointed {
+  right: 0;
+}
+
+.files {
+  flex: 1 1 0;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable; /* a scrollbar that comes with the field would shorten the bars */
 }
 
 .files ul {
@@ -529,54 +848,66 @@ header {
 
 /* The content is as wide as the view, which the bars are measured by; the padding makes room for
    names longer than that. */
-.names ul {
+.names ul,
+.names .file {
   box-sizing: content-box;
   width: 100%;
   padding-right: max(0px, var(--longest) - 100%);
 }
 
+.names .file {
+  --start: 24px; /* where frames begin */
+  width: calc(100% - var(--start));
+}
+
 .file {
   position: relative;
-  display: flex;
+  padding-left: var(--start);
 }
 
 .names .file {
-  height: 20px;
-  margin-bottom: 4px;
+  height: calc(var(--step) - 4px);
+  padding-bottom: 4px;
 }
 
-/* Bars alone. A row is a bar of 5 px and 1 px below it, and reacts to the pointer along its whole width. */
+/* Bars alone. A row is a bar and 1 px below it, and reacts to the pointer along its whole width. */
 .bars {
   overflow-x: hidden;
+  user-select: none;
 }
 
 .bars .file {
-  height: 6px;
+  height: var(--step);
   padding-bottom: 1px;
 }
 
-/* In a comparison, a file that did not change. */
-.bars .same .part {
-  height: 2px;
-  margin-top: 2px;
+/* Every bar of a row has its slot, see barsOf(). There is room between bars, also those that share a slot, but none is
+   taken from inside of a bar over two slots: it is exactly twice as high. */
+.bars {
+  --slot: var(--row);
+  --between: 1px;
 }
 
-/* The row that is pointed at. The line at its start shows also a file that has no bar. */
-.file[aria-selected='true']::before {
-  content: '';
-  flex: none;
-  width: 1px;
-  margin-right: -1px;
-  background-color: var(--fg);
+.names {
+  --slot: 24px;
+  --between: 4px;
+}
+
+.file .part {
+  --height: calc(var(--span, 1) * var(--slot) - max(1, var(--span, 1)) * var(--between));
+  position: absolute;
+  top: calc(var(--at, 0) * var(--slot));
+  left: var(--start);
+  height: max(1px, var(--height));
+}
+
+/* A frame around two lines goes also around what is between them. */
+.names .file .part {
+  --height: calc(var(--span, 1) * var(--slot) - var(--between));
 }
 
 /* Around a name, a bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would
    not let it be narrower than 2 px; under 2 px the hole disappears. */
-.part {
-  position: relative;
-  flex: none;
-}
-
 .names .part::before {
   content: '';
   position: absolute;
@@ -592,9 +923,9 @@ header {
   inset: 0 0 0 max(0px, 100% - 1px);
 }
 
-.part.accent,
-.part.accent::after {
-  background-color: var(--accent);
+.part.ext1,
+.part.ext1::after {
+  background-color: var(--ext1);
 }
 
 .part.ext2,
@@ -632,15 +963,11 @@ header {
   background-color: var(--muted);
 }
 
-.file[aria-selected='true'] .part {
-  background-color: var(--fg);
-}
-
 /* The background keeps the end of a short bar from crossing the letters; the upper and the lower wall
    stay visible. */
 .name {
   position: absolute;
-  top: 1px;
+  top: calc(var(--at, 0) * var(--slot) + 1px);
   height: 18px;
   overflow-y: clip;
   background-color: var(--bg);
@@ -654,8 +981,13 @@ header {
 }
 
 .directory,
-.unknown {
+.unknown,
+.fact {
   color: var(--muted);
+}
+
+.names .base {
+  color: var(--click);
 }
 
 .unknown {

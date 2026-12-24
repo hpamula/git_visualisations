@@ -27,7 +27,7 @@ const running = new Set();
 /** Git repeats text from the remote: no control characters may reach a terminal, no credentials a log. */
 const printable = (text) => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\/\/\S*@/g, '//').trim();
 
-export class GitError extends Error {
+class GitError extends Error {
   constructor(command, { exitCode, stderr, timedOut, network }) {
     super(`git ${command} ${timedOut ? 'timed out' : `failed (exit ${exitCode})`}: ${printable(stderr)}`);
     Object.assign(this, { exitCode, timedOut, network });
@@ -139,4 +139,19 @@ export function splitNul(buffer) {
     start = end + 1;
   }
   return parts;
+}
+
+/**
+ * The lines of output, each as a string of its own with one character per byte. The whole of it may be longer
+ * than a string can be, and a part cut out of a long string keeps all of it in memory. `length` leaves out the
+ * end of longer lines, `separator` is the byte that ends them.
+ */
+export function* linesOf(buffer, length = Infinity, separator = 10) {
+  let start = 0;
+  while (start < buffer.length) {
+    const next = buffer.indexOf(separator, start);
+    const end = next === -1 ? buffer.length : next;
+    yield buffer.toString('latin1', start, Math.min(end, start + length));
+    start = end + 1;
+  }
 }

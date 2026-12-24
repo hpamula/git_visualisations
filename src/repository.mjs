@@ -1,16 +1,21 @@
 // One git clone, read-only apart from fetching: remote-tracking branches, tags and
 // missing objects. The working tree and local branches are never touched.
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { sortByPath } from '../public/order.mjs';
+import { describeChanges, readFileChanges } from './changes.mjs';
 import { extensionShares } from './extensions.mjs';
-import { git, gitOrNull, splitNul } from './git.mjs';
+import { git, gitOrNull, linesOf, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
-import { compareTrees, parseTree, sortByPath } from './tree.mjs';
+import { readChanges, settle, totalSizes } from './totals.mjs';
+import { parseTree } from './tree.mjs';
 
 const FETCH_TIMEOUT_MS = 300_000;
 const SIZE_WAIT_MS = 30_000;
 const PACK_IDLE_MS = 1000;
+const COMMITS_AT_ONCE = 2000; // bounds the memory for what git says about them, and the time spent on it without a pause
 // Gives up on a silent HTTP connection long before the limit for a slow one.
 const HTTP_STALL = ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30'];
 const SHA = /^[0-9a-f]{40}$/;
@@ -41,38 +46,63 @@ async function removeAbandonedPacks(dir, before) {
   }
 }
 
+/** Runs `task` one at a time. Calls made during a run share one more, which knows also what is new since then. */
+function oneAtATime(task) {
+  let last = Promise.resolve();
+  let next = null; // the run that has not begun yet
+  return () => {
+    next ??= last.then(() => {
+      next = null;
+      return task();
+    });
+    last = next.catch(() => {});
+    return next;
+  };
+}
+
 /** Opens a work tree, a linked work tree or a bare repository. */
 export async function openRepository(path, options) {
   const cwd = resolve(path);
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`No such directory: ${cwd}`);
   const gitDir = existsSync(join(cwd, '.git')) ? join(cwd, '.git') : cwd;
   const location = { gitDir, cwd };
+  let shallowFile;
   try {
-    const format = (await git(location, ['rev-parse', '--show-object-format'])).toString().trim();
+    let format;
+    [format, shallowFile] = lines(await git(location,
+      ['rev-parse', '--show-object-format', '--path-format=absolute', '--git-path', 'shallow']));
     if (format !== 'sha1') throw new Error(`unsupported object format ${format}`);
     const filter = await gitOrNull(location, ['config', '--get', 'remote.origin.partialclonefilter']);
     if (filter?.includes('tree:')) throw new Error('clones without trees are not supported, use --filter=blob:none');
   } catch (error) {
     throw new Error(`Cannot open ${cwd}: ${error.message}`, { cause: error });
   }
-  return new Repository(location, options);
+  return new Repository(location, shallowFile, options);
 }
 
 class Repository {
   #location;
+  #shallowFile;
   #fetchTimeoutMs;
   #sizeWaitMs;
   #log;
   #history = { fingerprint: null };
   #extensions = { sha: null, shares: new Map() };
   #sizes = new Map(); // blob id -> bytes
+  #changes = new Map(); // commit -> { parent, bytes, unknown }: what it changed, see totals.mjs
+  #totals = { history: null }; // the last answer of versionSizes(), when nothing was missing in it
+  #fileChanges = new Map(); // commit -> { parent, added, changed, removed }: which files, see changes.mjs
+  #fileNumbers = new Map(); // path -> the number that stands for it there
+  #versionSizes = oneAtATime(() => this.#countVersions());
+  #fileHistory = oneAtATime(() => this.#readFileHistory());
   #queue = Promise.resolve(); // everything that talks to the remote, one at a time
   #reads = new Set(); // file lists being prepared
   #refreshing = null;
   #refreshedAt = null;
 
-  constructor(location, { fetchTimeoutMs = FETCH_TIMEOUT_MS, sizeWaitMs = SIZE_WAIT_MS, log = () => {} } = {}) {
+  constructor(location, shallowFile, { fetchTimeoutMs = FETCH_TIMEOUT_MS, sizeWaitMs = SIZE_WAIT_MS, log = () => {} } = {}) {
     this.#location = location;
+    this.#shallowFile = shallowFile;
     this.#fetchTimeoutMs = fetchTimeoutMs;
     this.#sizeWaitMs = sizeWaitMs;
     this.#log = log;
@@ -89,21 +119,24 @@ class Repository {
    */
   files(sha, signal) {
     return this.#read(async () => {
-      if (!(await this.#isKnown([sha]))) return null;
+      if (!(await this.#isKnown(sha))) return null;
       const tree = await this.#tree(sha);
-      await this.#loadSizes([sha], tree, signal);
-      return { sha, files: sortByPath(tree).map((file) => ({ path: file.path, size: this.#sizeOf(file) })) };
+      await this.#loadSizes(sha, tree, signal);
+      return { sha, files: sortByPath(tree).map((file) => ({ path: file.path, id: file.oid, size: this.#sizeOf(file) })) };
     });
   }
 
-  /** Every file of both versions with its status, or null when either is unknown. */
-  compare(from, to, signal) {
-    return this.#read(async () => {
-      if (!(await this.#isKnown([from, to]))) return null;
-      const [fromTree, toTree] = await Promise.all([this.#tree(from), this.#tree(to)]);
-      await this.#loadSizes([from, to], [...fromTree, ...toTree], signal);
-      return { from, to, files: compareTrees(fromTree, toTree, (file) => this.#sizeOf(file)) };
-    });
+  /**
+   * The size of every version: the sum of its files, null when some of them are not in the clone.
+   * Nothing is fetched for this.
+   */
+  versionSizes() {
+    return this.#versionSizes();
+  }
+
+  /** What every commit did to which files, compared with its first parent; see describeChanges(). */
+  fileHistory() {
+    return this.#fileHistory();
   }
 
   /** Shares of extensions in the newest version of the default branch. Needs no file contents. */
@@ -188,13 +221,16 @@ class Repository {
     const refs = await this.#readRefs();
     const hasOriginHead = refs.some((ref) => ref.name === ORIGIN_HEAD && ref.commit);
     const head = hasOriginHead ? null : await this.#readHead();
-    const fingerprint = JSON.stringify([refs, head]);
+    // Where a shallow clone ends: deepening it changes the history, but no branch.
+    const shallow = await readFile(this.#shallowFile, 'utf8').catch(() => '');
+    const fingerprint = JSON.stringify([refs, head, shallow]);
     if (this.#history.fingerprint !== fingerprint) {
       const tips = new Set([...refs, head].map((ref) => ref?.commit).filter(Boolean));
       const commits = tips.size ? await this.#readCommits([...tips]) : [];
       this.#history = {
         fingerprint,
-        known: new Set(commits.map((commit) => commit.sha)),
+        parents: new Map(commits.map(({ sha, parents }) => [sha, parents])),
+        firstParents: new Map(commits.map(({ sha, parents }) => [sha, parents[0]])),
         ...describeHistory(commits, refs, head),
       };
     }
@@ -227,10 +263,8 @@ class Repository {
     return commits;
   }
 
-  async #isKnown(shas) {
-    if (!shas.every((sha) => SHA.test(sha))) return false;
-    const { known } = await this.#loadHistory();
-    return shas.every((sha) => known.has(sha));
+  async #isKnown(sha) {
+    return SHA.test(sha) && (await this.#loadHistory()).parents.has(sha);
   }
 
   // --- files and sizes
@@ -244,17 +278,17 @@ class Repository {
   }
 
   /**
-   * Fills #sizes for the files of the given versions. In a partial clone the missing
+   * Fills #sizes for the files of a version. In a partial clone the missing
    * blobs are fetched first, all in one request. What cannot be fetched stays unknown,
    * and so does what takes too long; that fetch goes on, for the next time.
    */
-  async #loadSizes(shas, files, signal) {
+  async #loadSizes(sha, files, signal) {
     const wanted = new Set(files.filter((file) => file.isBlob && !this.#sizes.has(file.oid)).map((file) => file.oid));
     if (!wanted.size) return;
-    let missing = await this.#missingBlobs(shas, wanted);
+    let missing = await this.#missingBlobs(sha, wanted);
     if (missing.length) {
       const absent = new Set(missing); // `wanted` may change before the queue gets there
-      const fetched = this.#enqueue(() => (signal?.aborted ? [...absent] : this.#fetchBlobs(shas, absent)));
+      const fetched = this.#enqueue(() => (signal?.aborted ? [...absent] : this.#fetchBlobs(sha, absent)));
       let timer;
       const tooLong = new Promise((resolve) => {
         timer = setTimeout(resolve, this.#sizeWaitMs, missing);
@@ -274,14 +308,14 @@ class Repository {
     }
   }
 
-  async #missingBlobs(shas, wanted) {
-    const output = await this.#git(['rev-list', '--objects', '--no-object-names', '--no-walk', '--missing=print', ...shas]);
+  async #missingBlobs(sha, wanted) {
+    const output = await this.#git(['rev-list', '--objects', '--no-object-names', '--no-walk', '--missing=print', sha]);
     return lines(output).filter((line) => line.startsWith('?')).map((line) => line.slice(1)).filter((oid) => wanted.has(oid));
   }
 
   /** Returns the blobs that are still missing afterwards. */
-  async #fetchBlobs(shas, wanted) {
-    const missing = await this.#missingBlobs(shas, wanted); // an earlier request may have brought them
+  async #fetchBlobs(sha, wanted) {
+    const missing = await this.#missingBlobs(sha, wanted); // an earlier request may have brought them
     if (!missing.length || !(await this.#isPartialClone())) return missing;
     try {
       await this.#network(
@@ -299,6 +333,75 @@ class Repository {
   async #isPartialClone() {
     const value = await gitOrNull(this.#location, ['config', '--type=bool', '--get', 'remote.origin.promisor']);
     return value?.toString().trim() === 'true';
+  }
+
+  // --- what commits changed
+
+  async #countVersions() {
+    const history = await this.#loadHistory();
+    if (this.#totals.history !== history) {
+      const { firstParents } = history;
+      await Promise.all([this.#loadAllSizes(), this.#loadChanges(firstParents)]);
+      for (const change of this.#changes.values()) settle(change, this.#sizes);
+      const sizes = [...totalSizes(firstParents, this.#changes)].map(([sha, size]) => ({ sha, size }));
+      if (sizes.some(({ size }) => size === null)) return { sizes };
+      this.#totals = { history, sizes };
+    }
+    return { sizes: this.#totals.sizes };
+  }
+
+  /** Fills #sizes with everything that the clone has. */
+  async #loadAllSizes() {
+    const objects = await this.#git(['cat-file', '--batch-all-objects', '--unordered', '--buffer',
+      '--batch-check=%(objecttype) %(objectname) %(objectsize)']);
+    for (const line of linesOf(objects)) {
+      if (!line.startsWith('blob ')) continue;
+      const [, oid, size] = line.split(' ');
+      if (!this.#sizes.has(oid)) this.#sizes.set(oid, Number(size));
+    }
+  }
+
+  /** Makes #changes hold exactly the given commits. */
+  async #loadChanges(firstParents) {
+    // Submodules have no size, and for their settings git would read a file that a clone may lack.
+    const options = ['--raw', '--no-abbrev', '--ignore-submodules=all'];
+    for await (const { commits, output } of this.#newChanges(this.#changes, firstParents, options)) {
+      const changes = readChanges(output);
+      for (const [sha, parent] of commits) {
+        const change = { parent, bytes: 0, unknown: [], ...changes.get(sha) }; // git says nothing about a commit without changes
+        settle(change, this.#sizes); // the sooner, the less has to be remembered
+        this.#changes.set(sha, change);
+      }
+    }
+  }
+
+  async #readFileHistory() {
+    const { parents, firstParents } = await this.#loadHistory();
+    // Whatever the settings say, a submodule is a file like any other; reading them could need a file that a clone may lack.
+    const options = ['--name-status', '-z', '--ignore-submodules=none'];
+    for await (const { commits, output } of this.#newChanges(this.#fileChanges, firstParents, options)) {
+      const changes = readFileChanges(output, this.#fileNumbers);
+      for (const [sha, parent] of commits) {
+        this.#fileChanges.set(sha, { parent, added: [], changed: [], removed: [], ...changes.get(sha) });
+      }
+    }
+    return describeChanges(parents, this.#fileChanges, this.#fileNumbers);
+  }
+
+  /**
+   * Removes from `known` (commit -> { parent, ... }) what is not among the given commits any more, then gives
+   * in parts what git says about those that are not there yet, each compared with its first parent.
+   */
+  async *#newChanges(known, firstParents, options) {
+    for (const [sha, { parent }] of known) {
+      if (!firstParents.has(sha) || firstParents.get(sha) !== parent) known.delete(sha);
+    }
+    const added = [...firstParents].filter(([sha]) => !known.has(sha));
+    for (let start = 0; start < added.length; start += COMMITS_AT_ONCE) {
+      const commits = added.slice(start, start + COMMITS_AT_ONCE);
+      const input = commits.map(([sha, parent]) => (parent ? `${sha} ${parent}\n` : `${sha}\n`)).join('');
+      yield { commits, output: await this.#git(['diff-tree', '--stdin', '-r', '--root', '--no-renames', ...options], { input }) };
+    }
   }
 
   // --- refresh

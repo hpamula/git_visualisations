@@ -1,29 +1,55 @@
 // How a file's size becomes its bar. Pure functions.
 
-// The parts of a file's bar, from its start: [{ role, from, to }] in bytes. `color` is the role of
-// what did not change. null when a size is unknown and there is nothing to draw.
-export function parts(file, color) {
-  const { status } = file;
-  if (!status) return file.size === null ? null : [{ role: color, from: 0, to: file.size }];
+// The size of a file, in a comparison of the largest of its copies whose sizes are known; null when none is.
+export function sizeOf(file) {
+  const sizes = (file.copies ?? [file]).map(({ size }) => size).filter((size) => size !== null);
+  return sizes.length ? Math.max(...sizes) : null;
+}
 
-  const { fromSize, toSize } = file;
-  if (status !== 'added' && fromSize === null) return null;
-  if (status !== 'removed' && toSize === null) return null;
-  if (status === 'added') return [{ role: 'added', from: 0, to: toSize }];
-  if (status === 'removed') return [{ role: 'removed', from: 0, to: fromSize }];
-  if (status === 'same') return [{ role: color, from: 0, to: toSize }];
+// The bars of a file: [{ at, span, color, size }], with `rateOf` also [{ at, span, color, rate }]. `at` and
+// `span` count slots, each as high as the bar of one file. In a comparison group 1 has the first slot and
+// group 2 the second one, shared by the versions of the group; files that are the same take both with one
+// bar. The bars of rates come below in the same way. `colors` are those of the compared sides.
+export function barsOf(file, { color, colors, rateOf }) {
+  const { copies, status } = file;
+  if (!copies) {
+    return [
+      { at: 0, span: 1, color, size: file.size },
+      ...(rateOf ? [{ at: 1, span: 1, color, rate: rateOf(file) }] : []),
+    ];
+  }
+  const spread = (first, describe) => [1, 2].flatMap((group) => {
+    const members = copies.filter((copy) => copy.group === group);
+    return members.map((copy, index) => ({
+      at: first + group - 1 + index / members.length, span: 1 / members.length, color: colors[copy.side], ...describe(copy),
+    }));
+  });
+  return [
+    ...(status === 'same' ? [{ at: 0, span: 2, color: 'muted', size: copies[0].size }] : spread(0, ({ size }) => ({ size }))),
+    ...(rateOf ? spread(2, (copy) => ({ rate: rateOf(file, copy) })) : []),
+  ];
+}
 
-  const common = { role: color, from: 0, to: Math.min(fromSize, toSize) };
-  if (fromSize === toSize) return [common];
-  return [common, { role: toSize > fromSize ? 'added' : 'removed', from: common.to, to: Math.max(fromSize, toSize) }];
+// The orders of a list that comes sorted by directories. By size, the longest bar goes first, files without
+// a known size go last, and equal ones stay in the order of directories. `rateOf` tells how often a file
+// was changed.
+export const orders = {
+  directories: (files) => files,
+  size: (files) => sortedBy(files, (file) => sizeOf(file) ?? -1),
+  frequency: (files, rateOf) => sortedBy(files, rateOf),
+};
+
+function sortedBy(files, valueOf) {
+  const values = new Map(files.map((file) => [file, valueOf(file)]));
+  return files.toSorted((a, b) => values.get(b) - values.get(a));
 }
 
 // The largest size among the drawn files, which is 1 in both scales.
 export function largest(files) {
   let max = null;
   for (const file of files) {
-    const last = parts(file)?.at(-1);
-    if (last && (max === null || last.to > max)) max = last.to;
+    const size = sizeOf(file);
+    if (size !== null && (max === null || size > max)) max = size;
   }
   return max;
 }

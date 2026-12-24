@@ -2,11 +2,15 @@
 import { createServer as createHttpServer } from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { createAuth } from './auth.mjs';
 import { mostPopular } from './extensions.mjs';
 
 const MAX_BODY_BYTES = 4096;
+const MIN_GZIP_BYTES = 4096; // shorter answers go as they are
 const MAX_EXTENSIONS = 5;
+const compress = promisify(gzip);
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
 
 const SECURITY_HEADERS = {
@@ -115,9 +119,11 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     return { status: 204, headers: { 'Set-Cookie': auth.sessionCookie() } };
   }
 
-  /** A repository that cannot be read does not spoil the ranking of the others. */
-  async function extensions() {
-    const shares = await Promise.all(repos.map(({ repository }) => repository.extensionShares().catch((error) => {
+  /** Of these repositories together, or of all. One that cannot be read does not spoil the ranking of the others. */
+  async function extensions(ids) {
+    if (!ids.every((id) => byId.has(id))) throw notFound('No such repository');
+    const chosen = ids.length ? [...new Set(ids)].map((id) => byId.get(id)) : repos.map(({ repository }) => repository);
+    const shares = await Promise.all(chosen.map((repository) => repository.extensionShares().catch((error) => {
       log(error.message);
       return new Map();
     })));
@@ -135,41 +141,41 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     }
   }
 
-  async function api(req, pathname, signal) {
+  async function api(req, pathname, query, signal) {
     const route = `${req.method} ${pathname}`;
     if (route === 'POST /api/login') return login(req);
     if (!auth.hasSession(req.headers.cookie)) throw new HttpError(401, 'unauthorized', 'Log in first');
     if (route === 'GET /api/repos') return json({ repos: repos.map(({ id, name }) => ({ id, name })) });
-    if (route === 'GET /api/extensions') return extensions();
+    if (route === 'GET /api/extensions') return extensions(query.getAll('repo'));
 
     const match = pathname.match(/^\/api\/repos\/([^/]+)\/(.+)$/);
     const repository = match && byId.get(match[1]);
     if (!repository) throw notFound('No such repository');
     const [action, ...shas] = match[2].split('/');
-    let result;
     switch (`${req.method} ${action} ${shas.length}`) {
       case 'POST refresh 0':
         return refresh(req, repository);
+      case 'GET sizes 0':
+        return json(await repository.versionSizes());
+      case 'GET history 0':
+        return json(await repository.fileHistory());
       case 'GET versions 0':
         return json(await repository.versions());
-      case 'GET files 1':
-        result = await repository.files(shas[0], signal);
-        break;
-      case 'GET compare 2':
-        result = await repository.compare(shas[0], shas[1], signal);
-        break;
+      case 'GET files 1': {
+        const files = await repository.files(shas[0], signal);
+        if (!files) throw notFound('No such version');
+        return json(files);
+      }
       default:
         throw notFound('No such endpoint');
     }
-    if (!result) throw notFound('No such version');
-    return json(result);
   }
 
   async function respond(req, signal) {
-    const pathname = req.url.split('?')[0];
+    const [pathname, query = ''] = req.url.split('?', 2);
     const isApi = pathname === '/api' || pathname.startsWith('/api/');
     checkOrigin(req, isApi);
-    if (isApi) return api(req, pathname, signal);
+    if (isApi) return api(req, pathname, new URLSearchParams(query), signal);
     if (req.method !== 'GET' && req.method !== 'HEAD') throw badRequest('Method not supported');
     return readStatic(publicDir, pathname);
   }
@@ -188,14 +194,19 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
       const { status, code, message, headers } = known ? error : new HttpError(500, 'internal', 'Internal error');
       reply = { status, body: JSON.stringify({ error: { code, message } }), headers };
     }
-    const { status, body = '', headers } = reply;
+    const { status, headers } = reply;
+    let body = Buffer.from(reply.body ?? '');
+    // The way to the browser is often a tunnel, and long lists get several times shorter.
+    const isZipped = body.length >= MIN_GZIP_BYTES && /\bgzip\b/.test(req.headers['accept-encoding']);
+    if (isZipped) body = await compress(body, { level: 1 });
     res.writeHead(status, {
       ...SECURITY_HEADERS,
       'Cache-Control': 'no-store',
       ...(status === 204 ? {} : {
         'Content-Type': 'application/json; charset=utf-8',
-        'Content-Length': Buffer.byteLength(body),
+        'Content-Length': body.length,
       }),
+      ...(isZipped ? { 'Content-Encoding': 'gzip' } : {}),
       ...headers,
     });
     res.end(body);

@@ -1,19 +1,16 @@
-// The default view: thin bars with an indent, coloured by extension, and the name of the one pointed at.
+// The default view, without descriptions: thin bars with an indent, coloured by extension, and the name of the one
+// pointed at.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  colorOf, headerHeight, inComparison, inOneVersion, pickOption, readPixels, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+  checkSquares, colorOf, COLOURS, comparison, GUTTER, headerHeight, hold, inComparison, inOneVersion, nextFrame, openGardenComparison, pickOption,
+  pickView, pointAtNothing, readPixels, rgb, roleOf, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
 const EPSILON = 0.04; // px: the browser keeps lengths in 1/64 px
 const INDENT = 16;
-
-const COLOURS = {
-  dark: { accent: '#4da3ff', ext2: '#dccb14', ext3: '#d54e03', ext4: '#b73ed7', ext5: '#d3bbff', muted: '#7d7d7d', added: '#3fb950', removed: '#ff6b6b' },
-  light: { accent: '#0b62c4', ext2: '#819500', ext3: '#832d00', ext4: '#741e83', ext5: '#957dda', muted: '#707070', added: '#1a7f37', removed: '#cf222e' },
-};
-const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
+const SLOT = 6; // px from one bar to the next
 
 // The geometry and colours of every row; groups out of sight are drawn for the measurement.
 const measure = async (page) => JSON.parse(await page.evaluate(() => {
@@ -31,7 +28,7 @@ const measure = async (page) => JSON.parse(await page.evaluate(() => {
         height: box.height,
         left: box.left - left,
         width: box.width,
-        parts: [...row.children].map((part) => {
+        parts: [...row.querySelectorAll('.part')].map((part) => {
           const { left: start, right, top, height } = part.getBoundingClientRect();
           return { left: start - left, right: right - left, top: top - box.top, height, colour: getComputedStyle(part).backgroundColor };
         }),
@@ -47,29 +44,29 @@ function near(actual, expected, message) {
 }
 
 function checkBars({ width, height, rows }, files, expectedParts, scale, theme) {
+  const step = expectedParts === inComparison ? 2 * SLOT + 2 : SLOT; // a comparison has two bars in a row
   assert.equal(rows.length, files.length);
-  assert.equal(height, files.length * 6);
-  const max = Math.max(...files.flatMap((file) => expectedParts(file)?.at(-1).to ?? []));
+  assert.equal(height, files.length * step);
+  const expected = files.map(expectedParts);
+  const max = Math.max(...expected.flat().map(({ size }) => size));
   const value = (size) => SCALES[scale](size, max);
-  const indent = (file) => (file.path.split('/').length - 1) * INDENT;
+  const start = (file) => GUTTER.files + (file.path.split('/').length - 1) * INDENT;
   // One multiplier for all: the largest with which no bar crosses the right edge.
-  const multiplier = Math.min(...files.map((file) => (
-    (width - indent(file)) / value(expectedParts(file)?.at(-1).to ?? 0))));
+  const multiplier = Math.min(...files.flatMap((file, index) => expected[index].map(({ size }) => (width - start(file)) / value(size))));
   assert.ok(multiplier > 0 && multiplier <= width + EPSILON);
 
   let furthest = 0;
   rows.forEach((row, index) => {
     const file = files[index];
-    assert.deepEqual([row.left, row.width, row.height], [0, width, 6], 'a row reacts along the whole width');
-    assert.equal(row.top, rows[0].top + index * 6);
-    const expected = expectedParts(file) ?? [];
-    assert.equal(row.parts.length, expected.length, file.path);
+    assert.deepEqual([row.left, row.width, row.height], [0, width, step], 'a row reacts along the whole width');
+    assert.equal(row.top, rows[0].top + index * step);
+    assert.equal(row.parts.length, expected[index].length, file.path);
     row.parts.forEach((part, i) => {
-      const { role, from, to } = expected[i];
-      near(part.left, indent(file) + multiplier * value(from), `${file.path} start`);
-      near(part.right, indent(file) + multiplier * value(to), `${file.path} end`);
+      const { role, size, at, span } = expected[index][i];
+      near(part.left, start(file), `${file.path} start`);
+      near(part.right, start(file) + multiplier * value(size), `${file.path} end`);
       assert.ok(part.right <= width + EPSILON, 'nothing sticks out');
-      assert.deepEqual([part.top, part.height], file.status === 'same' ? [2, 2] : [0, 5], file.path);
+      assert.deepEqual([part.top, part.height], [at * SLOT, span * (SLOT - 1)], file.path); // twice as high is exactly that
       assert.equal(part.colour, rgb(COLOURS[theme][role]), file.path);
       furthest = Math.max(furthest, part.right);
     });
@@ -80,25 +77,7 @@ function checkBars({ width, height, rows }, files, expectedParts, scale, theme) 
 
 const pointedText = (page) => page.locator('.pointed > :first-child').innerText();
 const pointedRows = (page) => page.locator('.file').evaluateAll((rows) =>
-  rows.flatMap((row, index) => (row.getAttribute('aria-selected') === 'true' ? [index] : [])));
-const rowPlace = (page, index) => page.locator('.files').evaluate((list, i) => {
-  const { left, top } = list.getBoundingClientRect();
-  return { x: left, y: top - list.scrollTop + i * 6 + 3, right: left + list.clientWidth - 2 };
-}, index);
-
-async function openGardenComparison(t, options) {
-  const opened = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; }, ...options });
-  const { page, mock } = opened;
-  await waitForFiles(page, 'Hostile');
-  await page.getByText('nie udało się odświeżyć').waitFor(); // nothing will be drawn again by itself
-  await waitForFiles(page, 'Hostile');
-  await versions(page).nth(3).locator('.check').click();
-  await waitForFiles(page, '→');
-  await pickOption(page, 'wszystkie');
-  const repo = mock.repos.get('garden');
-  const { files } = repo.compare(repo.commits[0].sha, repo.head);
-  return { ...opened, files, indexOf: (path) => files.findIndex((file) => file.path === path) };
-}
+  rows.flatMap((row, index) => (row.id === 'pointed' ? [index] : [])));
 
 together('bars', () => {
   for (const theme of THEMES) {
@@ -115,7 +94,7 @@ together('bars', () => {
 
         const first = await page.locator('.file').first().elementHandle();
         await page.setViewportSize({ width: width - 137, height: 700 });
-        await page.waitForTimeout(50); // the observer of the size runs with the next frame
+        await nextFrame(page);
         const narrower = checkBars(await measure(page), files, inOneVersion, 'liniowa', theme);
         assert.ok(narrower < inLinear);
         assert.ok(await first.evaluate((row) => row.isConnected), 'a new width does not rebuild the rows');
@@ -131,7 +110,7 @@ together('bars', () => {
         const older = repo.versions().versions[300].sha;
         await versions(page).nth(300).locator('.check').click();
         await waitForFiles(page, '→');
-        const { files } = repo.compare(older, repo.head);
+        const files = comparison(repo, older, repo.head);
         const different = files.filter((file) => file.status !== 'same');
         checkBars(await measure(page), different, inComparison, 'log₂', theme);
         await pickOption(page, 'liniowa');
@@ -167,53 +146,81 @@ together('bars', () => {
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.waitForFunction(() => parseFloat(document.querySelector('.files').style.getPropertyValue('--unit')) > 100);
     await page.setViewportSize({ width: 325, height: 900 });
-    await page.waitForTimeout(50);
+    await nextFrame(page);
     await check();
     assert.deepEqual(problems, []);
   });
 
   for (const theme of THEMES) {
     test(`what is painted: ${theme}`, async (t) => {
-      const { page, indexOf } = await openGardenComparison(t, { theme });
+      const { page, files, indexOf } = await openGardenComparison(shared, t, { theme });
+      await pointAtNothing(page);
       const box = await page.locator('.files').boundingBox();
-      const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 60, height: 18 * 6 });
-      const column = (index, x) => Array.from({ length: 6 }, (_, y) => `#${pixels[(index * 6 + y) * width + x].toString(16).padStart(6, '0')}`);
-      const { accent, ext2, muted, added, removed } = COLOURS[theme];
-      const bg = theme === 'dark' ? '#000000' : '#ffffff';
-      const full = (colour) => [...Array(5).fill(colour), bg];
-      const thin = (colour) => [bg, bg, colour, colour, bg, bg];
-      assert.deepEqual(column(indexOf('grows.txt'), 0), full(accent), 'the first extension');
-      assert.deepEqual(column(indexOf('old.txt'), 0), full(removed));
-      assert.deepEqual(column(indexOf('src/new.mjs'), INDENT), full(added));
-      assert.deepEqual(column(indexOf('src/new.mjs'), INDENT - 1), full(bg), 'an indent');
-      assert.deepEqual(column(indexOf('README.md'), 0), thin(muted), 'the rest, unchanged');
-      assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), 4 * INDENT - 5), full(bg));
-      assert.deepEqual(column(indexOf('src/index.mjs'), INDENT), thin(ext2), 'the second extension, unchanged');
-      assert.deepEqual(column(indexOf('empty.txt'), 0), full(bg), 'an empty file has no bar');
+      const step = 2 * SLOT + 2;
+      const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 90, height: files.length * step });
+      const column = (index, x) => Array.from({ length: step }, (_, y) => `#${pixels[(index * step + y) * width + x].toString(16).padStart(6, '0')}`);
+      const { bg, muted, added, removed } = COLOURS[theme];
+      const lines = (...counts) => counts.flatMap(([count, colour]) => Array(count).fill(colour));
+      const nothing = lines([14, bg]);
+      const start = GUTTER.files;
+      assert.deepEqual(column(indexOf('grows.txt'), start), lines([5, removed], [1, bg], [5, added], [3, bg]), 'the older above the newer');
+      assert.deepEqual(column(indexOf('grows.txt'), start - 1), nothing, 'the room before all bars');
+      assert.deepEqual(column(indexOf('old.txt'), start), lines([5, removed], [9, bg]));
+      assert.deepEqual(column(indexOf('src/new.mjs'), start + INDENT), lines([6, bg], [5, added], [3, bg]), 'the older has none');
+      assert.deepEqual(column(indexOf('src/new.mjs'), start + INDENT - 1), nothing, 'an indent');
+      assert.deepEqual(column(indexOf('README.md'), start), lines([10, muted], [4, bg]), 'unchanged: one bar, exactly twice as high');
+      assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), start + 4 * INDENT - 1), nothing);
+      assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), start + 4 * INDENT), lines([10, muted], [4, bg]));
+      assert.deepEqual(column(indexOf('empty.txt'), start), nothing, 'an empty file has no bar');
 
       const empty = await rowPlace(page, indexOf('empty.txt'));
       await page.mouse.move(empty.x + 200, empty.y);
-      const marked = await readPixels(page, { x: box.x, y: box.y + indexOf('empty.txt') * 6, width: 60, height: 6 });
-      const fg = theme === 'dark' ? 0xe8e8e8 : 0x1a1a1a;
-      assert.deepEqual(Array.from(marked.pixels.subarray(0, 2)), [fg, parseInt(bg.slice(1), 16)], 'a line marks its place');
+      await checkSquares(page, { files: { rows: [indexOf('empty.txt')], height: 11, lit: [indexOf('empty.txt')] } }, 'without a bar');
+      const { right } = empty;
+      const row = await readPixels(page, { x: box.x + start, y: box.y + indexOf('empty.txt') * step, width: right - box.x - start, height: step });
+      assert.deepEqual([...new Set(row.pixels)], [parseInt(bg.slice(1), 16)], 'nothing but the square shows that it is pointed at');
     });
   }
 
+  test('the bar of a file that is the same is exactly twice as high as another one, at every height', async (t) => {
+    const { page, indexOf } = await openGardenComparison(shared, t);
+    await pickOption(page, 'liniowa');
+    const [same, changed] = ['README.md', 'grows.txt'].map(indexOf);
+    const { x } = await page.locator('.files').boundingBox();
+    // The lines of a row that are painted where its bars begin, as the lengths of their pieces.
+    const pieces = async (index) => {
+      const { top, height } = await page.locator('.file').nth(index).evaluate((row) => row.getBoundingClientRect().toJSON());
+      const { pixels } = await readPixels(page, { x: x + GUTTER.files, y: top, width: 1, height });
+      const found = [];
+      pixels.forEach((colour, line) => {
+        if (colour && pixels[line - 1] === colour) found[found.length - 1] += 1;
+        else if (colour) found.push(1);
+      });
+      return found;
+    };
+    for (const [key, height] of [['0', 6], ['-', 5], ['-', 4], ['-', 3], ['-', 2], ['0', 6], ['+', 7], ['+', 8]]) {
+      await page.keyboard.press(key);
+      assert.deepEqual([await pieces(changed), await pieces(same)], [[height - 1, height - 1], [2 * (height - 1)]], `${height} px`);
+    }
+    for (let i = 0; i < 22; i += 1) await page.keyboard.press('+');
+    assert.deepEqual([await pieces(changed), await pieces(same)], [[29, 29], [58]], '30 px');
+  });
+
   test('pointing with the mouse shows the full name, along the whole row', async (t) => {
-    const { page, files, indexOf, problems } = await openGardenComparison(t);
+    const { page, files, indexOf, problems } = await openGardenComparison(shared, t);
     const height = await headerHeight(page);
     const top = (await page.locator('.files').boundingBox()).y;
     const expected = {
-      'README.md': '  README.md  1000 B',
-      'empty.txt': '  empty.txt  0 B',
-      'grows.txt': '~ grows.txt  1,0 KB → 4,0 KB',
-      'rewritten.txt': '~ rewritten.txt  2,0 KB → 2,0 KB',
-      'old.txt': '− old.txt  2,9 KB',
-      'src/new.mjs': '+ src/new.mjs  5,9 KB',
+      'README.md': '  README.md  1000 B, identyczny',
+      'empty.txt': '  empty.txt  0 B, identyczny',
+      'grows.txt': '~ grows.txt  1.0 KB → 4.0 KB',
+      'rewritten.txt': '~ rewritten.txt  2.0 KB → 2.0 KB',
+      'old.txt': '− old.txt  2.9 KB',
+      'src/new.mjs': '+ src/new.mjs  5.9 KB',
       'not-downloaded.bin': '+ not-downloaded.bin  brak treści',
-      '<img src=x onerror="document.title=1">.html': '+ <img src=x onerror="document.title=1">.html  4,9 KB',
+      '<img src=x onerror="document.title=1">.html': '+ <img src=x onerror="document.title=1">.html  4.9 KB',
       'docs/line\nbreak\u0007.txt': '+ docs/line↵break<U+0007>.txt  300 B',
-      [files.find((file) => file.path.includes('very-long')).path]: `+ docs/${'very-long-name-'.repeat(24)}end.txt  11,7 KB`,
+      [files.find((file) => file.path.includes('very-long')).path]: `+ docs/${'very-long-name-'.repeat(24)}end.txt  11.7 KB`,
     };
     // The gaps are margins, so the texts come one by one.
     const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
@@ -235,12 +242,12 @@ together('bars', () => {
     }
     const grows = page.locator('.file').nth(indexOf('grows.txt'));
     const { x, y } = await rowPlace(page, indexOf('grows.txt'));
-    for (const line of [-3, 2]) { // the first and the last line of the row
+    for (const line of [-7, 6]) { // the first and the last line of the row
       await page.mouse.move(x + 5, y + line);
       assert.deepEqual(await pointedRows(page), [indexOf('grows.txt')], 'no gaps between rows');
     }
     assert.deepEqual(await grows.locator('.part').evaluateAll((parts) => parts.map((part) => getComputedStyle(part).backgroundColor)),
-      Array(2).fill(rgb('#e8e8e8')), 'marked with the colour of texts');
+      ['removed', 'added'].map((role) => rgb(COLOURS.dark[role])), 'its bars stay as they are');
 
     await page.mouse.move(100, 500);
     assert.equal(await pointedText(page), '', 'leaving the list clears the line');
@@ -271,7 +278,7 @@ together('bars', () => {
           document.querySelector('.files').dispatchEvent(new PointerEvent('pointerleave'));
           return [header.clientHeight, ...[...document.querySelectorAll('.file')].map((row) => {
             row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-            return row.ariaSelected === 'true' ? header.clientHeight : 'not pointed at';
+            return row.id === 'pointed' ? header.clientHeight : 'not pointed at';
           })];
         });
         assert.deepEqual(heights, Array(paths.length + 1).fill(heights[0]), `${width} px`);
@@ -280,28 +287,34 @@ together('bars', () => {
   }
 
   test('nothing moves while files are loading', async (t) => {
-    const { mock, page } = await shared.open(t);
+    const { page } = await shared.open(t);
     await waitForFiles(page, /./);
     await page.locator('.refresh span').filter({ hasText: /^stan z/ }).waitFor();
     const places = () => page.evaluate(() => ['.files', '.options'].map((name) => {
       const { top, right } = document.querySelector(name).getBoundingClientRect();
       return [top, right];
     }));
-    mock.delay('/files/', 150);
-    mock.delay('/compare/', 150);
+    let isSeen = null; // the files wait until the places have been read
+    await page.route('**/files/**', async (route) => {
+      await isSeen.promise;
+      await route.continue();
+    });
     const check = async (width, target) => {
+      isSeen = Promise.withResolvers();
       await page.setViewportSize({ width, height: 900 });
       const before = await places();
       await target.click();
       await page.getByText('wczytuję…').waitFor();
       assert.deepEqual(await places(), before, `${width} px`);
+      isSeen.resolve();
       await waitForFiles(page, /./);
       assert.deepEqual(await places(), before, `${width} px, afterwards`);
     };
-    for (const [index, width] of [900, 960, 1100, 1440].entries()) await check(width, versions(page).nth(1 + index));
+    // At 1920 px, a subject of 87 characters still has one line next to the switches.
+    for (const [index, width] of [[1, 900], [2, 960], [3, 1100], [4, 1920]]) await check(width, versions(page).nth(index));
     await versions(page).nth(6).locator('.check').click();
     await waitForFiles(page, '→');
-    for (const [index, width] of [900, 1060, 1100, 1440].entries()) await check(width, versions(page).nth(8 + 2 * index).locator('.check'));
+    for (const [index, width] of [900, 1060, 1100, 1600].entries()) await check(width, versions(page).nth(8 + 2 * index).locator('.check'));
   });
 
   test('in a low window the name is still in sight', async (t) => {
@@ -329,15 +342,16 @@ together('bars', () => {
     await page.waitForFunction((path) => document.querySelector('.pointed > :first-child').textContent.startsWith(path), files[110].path);
   });
 
-  test('the keyboard: one stop, arrows move and scroll', async (t) => {
-    const { mock, page, problems } = await shared.open(t);
+  for (const [view, step] of [['bars', SLOT], ['names', 24]]) test(`the keyboard: one stop, arrows move and scroll: ${view}`, async (t) => {
+    const { mock, page, problems } = await shared.open(t, { view, prepare: (server) => { server.failRefresh = true; } });
     const repo = mock.repos.get('landscape');
     await waitForFiles(page, repo.find(repo.head).subject);
     const { files } = repo.files(repo.head);
     const list = page.locator('.files');
+    const name = page.locator('.pointed > :first-child'); // with descriptions it is there, but hidden
     const check = async (index) => {
       assert.deepEqual(await pointedRows(page), [index]);
-      assert.ok((await pointedText(page)).startsWith(files[index].path), files[index].path);
+      assert.ok((await name.textContent()).startsWith(files[index].path), files[index].path);
       // A screen reader gets the same name, from the active option.
       const active = await list.evaluate((element) => {
         const option = document.getElementById(element.getAttribute('aria-activedescendant'));
@@ -345,19 +359,21 @@ together('bars', () => {
       });
       assert.ok(active.label.startsWith(`${files[index].path}, `));
       assert.deepEqual([active.role, active.inside, active.list], ['option', true, 'listbox']);
-      const seen = await list.evaluate((element, i) => i * 6 >= element.scrollTop && (i + 1) * 6 <= element.scrollTop + element.clientHeight, index);
+      const seen = await list.evaluate((element, [i, height]) => (
+        i * height >= element.scrollTop && (i + 1) * height <= element.scrollTop + element.clientHeight), [index, step]);
       assert.ok(seen, `row ${index} is in sight`);
     };
+    const leftAlone = async (message) => assert.deepEqual([await pointedRows(page), await name.textContent()], [[], ''], message);
     // The pointer rests over the list all the time and must not take over when the list scrolls.
-    const { x, y } = await rowPlace(page, 40);
+    const { x, y } = await rowPlace(page, 20);
     await page.mouse.move(x + 200, y);
-    await page.mouse.move(100, 500);
+    await pointAtNothing(page);
     await page.mouse.move(x + 200, y);
-    await check(40);
+    await check(20);
     assert.equal(await page.locator('.files, .files *').evaluateAll((all) => all.filter((element) => element.tabIndex >= 0).length), 1);
     await list.focus();
     await page.keyboard.press('ArrowDown');
-    await check(41);
+    await check(21);
     await page.keyboard.press('End');
     await page.waitForTimeout(150);
     await check(files.length - 1);
@@ -372,37 +388,40 @@ together('bars', () => {
     await check(0);
     await page.keyboard.press('PageDown');
     const jumped = (await pointedRows(page))[0];
-    assert.ok(jumped > 50);
+    assert.equal(jumped, Math.floor(await list.evaluate((element) => element.clientHeight) / step) - 1, 'a page less one row');
     await check(jumped);
     await page.keyboard.press('PageUp');
     await check(0);
     await page.mouse.move(x + 201, y);
-    await check(40);
-    // The wheel gives the word back to the pointer, and so does a click; leaving clears the line at once.
+    await check(20);
+    // The wheel gives the word back to the pointer, and so does a click.
     await page.keyboard.press('ArrowDown');
-    await check(41);
-    await page.mouse.wheel(0, 60);
-    await page.waitForFunction((label) => document.getElementById('pointed')?.ariaLabel.startsWith(label), files[50].path);
+    await check(21);
+    await page.mouse.wheel(0, 10 * step);
+    await page.waitForFunction((label) => document.getElementById('pointed')?.ariaLabel.startsWith(label), files[30].path);
     await page.keyboard.press('ArrowDown');
-    await check(51);
+    await check(31);
+    // While keys are used, the place of the focus is still seen when the pointer has left; after a click nothing is.
+    await pointAtNothing(page);
+    await check(31);
+    await page.mouse.move(x + 200, y);
+    await check(30);
     await page.mouse.down();
     await page.mouse.up();
-    await check(50);
-    await page.keyboard.press('ArrowDown');
-    await page.mouse.move(100, 500);
-    assert.equal(await pointedText(page), '');
+    await check(30);
+    await pointAtNothing(page);
+    await leftAlone('the pointer has left');
 
     // Without a file pointed at, the first arrow takes the first one in sight.
-    await page.mouse.move(100, 500);
-    await list.evaluate((element) => { element.scrollTop = 1200; });
+    await list.evaluate((element, top) => { element.scrollTop = top; }, 200 * step);
     await page.keyboard.press('ArrowDown');
     await check(200);
-    // The choice of a scale keeps the file, another list does not.
+    // Together with the focus, the file is left.
     await pickOption(page, 'liniowa');
-    await check(200);
+    await leftAlone('the focus is somewhere else');
     await page.locator('.repos').getByText('garden').click();
     await waitForFiles(page, 'Hostile');
-    assert.equal(await pointedText(page), '');
+    await leftAlone('another list');
     assert.deepEqual(problems, []);
   });
 
@@ -416,7 +435,9 @@ together('bars', () => {
     await waitForFiles(page, 'Hostile');
     await page.locator('.refresh span').filter({ hasText: /^stan z/ }).waitFor();
     await waitForFiles(page, 'Hostile');
-    const { x, y } = await rowPlace(page, 1);
+    const { repos } = mock;
+    const { files } = repos.get('garden').files(repos.get('garden').head);
+    const { x, y } = await rowPlace(page, files.findIndex(({ path }) => path === 'README.md'));
     await page.touchscreen.tap(x + 300, y);
     await page.waitForTimeout(100);
     assert.match(await pointedText(page), /^README\.md/);
@@ -427,63 +448,87 @@ together('bars', () => {
     assert.match(await pointedText(page), /^README\.md/, 'a touch after the keyboard');
   });
 
-  test('the view is chosen in the header and remembered', async (t) => {
+  test('descriptions are switched on and off in the header, and that is remembered', async (t) => {
     const { mock, page, problems } = await shared.open(t);
     const repo = mock.repos.get('landscape');
     await waitForFiles(page, repo.find(repo.head).subject);
     const { files } = repo.files(repo.head);
     const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
-    assert.deepEqual(await picked(), ['paski', 'log₂']);
-    assert.match(await page.locator('.options').innerText(), /widok:\s+paski\s+nazwy\s+skala:\s+log₂\s+liniowa/);
-    await page.locator('.files').evaluate((list) => { list.scrollTop = 6 * 500; });
-    await pickOption(page, 'nazwy');
-    assert.deepEqual(await picked(), ['nazwy', 'log₂']);
+    assert.deepEqual(await picked(), ['nie', 'foldery', 'log₂']);
+    assert.match(await page.locator('.options').innerText(),
+      /^opisy:\s+tak\s+\/\s+nie\s+kolejność:\s+foldery\s+\/\s+największe\s+\/\s+często zmieniane\s+skala:\s+log₂\s+\/\s+liniowa$/);
+    const list = page.locator('.files');
+    await list.evaluate((element) => { element.scrollTop = 6 * 500; });
+    await pickView(page, 'names');
+    assert.deepEqual(await picked(), ['tak', 'foldery', 'log₂']);
     assert.equal(await page.locator('.name').count(), files.length);
-    assert.equal(await page.locator('.files').evaluate((list) => list.scrollTop), 24 * 500, 'the same files stay in sight');
+    assert.equal(await list.evaluate((element) => element.scrollTop), 24 * 500, 'the same files stay in sight');
     assert.equal(await page.locator('.pointed').isVisible(), false);
-    assert.equal(await page.locator('.files').getAttribute('role'), null);
     await page.locator('.file').nth(502).hover();
-    assert.deepEqual(await pointedRows(page), [], 'names need no pointing');
+    assert.deepEqual(await pointedRows(page), [502], 'a name is pointed at too');
+    // For a screen reader both views are the same.
+    assert.deepEqual(await list.evaluate((element) => [element.role, element.ariaMultiSelectable, element.ariaLabel, element.getAttribute('aria-activedescendant')]),
+      ['listbox', 'true', 'pliki', 'pointed']);
+    const remembered = () => page.evaluate(() => localStorage.getItem('git-visualisations.view'));
+    assert.equal(await remembered(), 'names');
     await page.reload();
     await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['nazwy', 'log₂']);
-    await pickOption(page, 'paski');
-    await page.evaluate(() => localStorage.setItem('git-visualisations.view', 'toString'));
-    await page.reload();
-    await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['paski', 'log₂']);
+    assert.deepEqual(await picked(), ['tak', 'foldery', 'log₂']);
+    assert.equal(await page.locator('.name').count(), files.length);
+    await pickView(page, 'bars');
+    assert.equal(await remembered(), 'bars');
+    // What was remembered when the switch still had the names of the views is understood, anything else is not.
+    for (const [saved, expected] of [['names', 'tak'], ['bars', 'nie'], ['toString', 'nie'], ['tak', 'nie']]) {
+      await page.evaluate((value) => localStorage.setItem('git-visualisations.view', value), saved);
+      await page.reload();
+      await waitForFiles(page, /./);
+      assert.deepEqual(await picked(), [expected, 'foldery', 'log₂'], saved);
+    }
     assert.deepEqual(problems, []);
   });
 
   test('the legend: a sample and a name for each colour', async (t) => {
     const { page } = await shared.open(t, { address: '#repo=garden' });
     await waitForFiles(page, 'Hostile');
-    const legend = () => page.locator('.legend > span').evaluateAll((items) => items.map((item) => (
-      [item.textContent, getComputedStyle(item).color, getComputedStyle(item.firstChild).backgroundColor])));
-    const { accent, ext2, ext3, ext4, ext5, muted } = COLOURS.dark;
-    const expected = [['.txt', accent], ['.mjs', ext2], ['.css', ext3], ['.html', ext4], ['.json', ext5], ['pozostałe', muted]]
-      .map(([name, colour]) => [name, rgb('#e8e8e8'), rgb(colour)]);
+    const legend = async () => Promise.all((await page.locator('.legend > *').all()).map(async (item) => (
+      [await item.textContent(), await roleOf(item), await item.locator('.part').evaluate((sample) => getComputedStyle(sample).backgroundColor)])));
+    const { ext1, ext2, ext3, ext4, ext5, muted } = COLOURS.dark;
+    // A click picks the files of a type, so those that this version does not have are in the other colour.
+    const expected = [['.txt', 'accent', ext1], ['.mjs', 'accent', ext2], ['.css', 'current', ext3], ['.html', 'accent', ext4],
+      ['.json', 'current', ext5], ['pozostałe', 'accent', muted]].map(([name, role, colour]) => [name, role, rgb(colour)]);
     assert.deepEqual(await legend(), expected);
-    await pickOption(page, 'nazwy');
+    await pickView(page, 'names');
     assert.deepEqual(await legend(), expected);
   });
 
   test('extensions keep their colours until the page is reloaded; files wait for them', async (t) => {
-    const { mock, page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => server.delay('/extensions', 500) });
+    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    const release = await hold(page, /\/extensions\?/);
+    await page.reload();
     await versions(page).first().waitFor();
+    await page.waitForTimeout(200); // the files have come, the ranking has not
     assert.equal(await page.locator('.file').count(), 0);
+    mock.requests.length = 0;
+    await release();
     await waitForFiles(page, 'Hostile');
     const asked = () => mock.requests.filter((request) => request.endsWith('/extensions')).length;
+    const legend = () => page.locator('.legend > *').allInnerTexts();
+    const first = ['.txt', '.mjs', '.css', '.html', '.json', 'pozostałe'];
+    assert.deepEqual(await legend(), first);
     mock.extensions = ['mjs'];
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
+    assert.deepEqual([await legend(), asked()], [first, 1]);
+    // Another repository has its own ones; the first one keeps those that it had.
     await page.locator('.repos').getByText('landscape').click();
     await page.locator('.file').nth(100).waitFor();
-    assert.equal(asked(), 1);
-    assert.equal(await page.locator('.legend > span').count(), 6);
+    assert.deepEqual([await legend(), asked()], [['.mjs', 'pozostałe'], 2]);
+    await page.locator('.repos').getByText('garden').click();
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual([await legend(), asked()], [first, 2]);
     await page.reload();
-    await page.locator('.file').nth(100).waitFor();
-    assert.deepEqual(await page.locator('.legend > span').allInnerTexts(), ['.mjs', 'pozostałe']);
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await legend(), ['.mjs', 'pozostałe']);
   });
 
   test('without the ranking files are still shown, and it is asked for again', async (t) => {
@@ -492,22 +537,25 @@ together('bars', () => {
     });
     await waitForFiles(page, 'Hostile');
     assert.equal(await page.locator('.files .part:not(.muted)').count(), 0);
-    assert.equal(await page.locator('.legend > span').count(), 0);
+    assert.equal(await page.locator('.legend > *').count(), 0);
     mock.fail('/extensions');
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
-    assert.ok(await page.locator('.files .part.accent').count() > 0);
+    assert.ok(await page.locator('.files .part.ext1').count() > 0);
     assert.equal(colorOf('src/.env'), 'muted');
     assert.deepEqual(problems, []);
   });
 
   test('an answer that waited for the ranking does not replace a newer choice', async (t) => {
-    const { page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => server.delay('/extensions', 700) });
+    const { page } = await shared.open(t, { address: '#repo=garden' });
+    const release = await hold(page, /\/extensions\?/);
+    await page.reload();
     await versions(page).first().waitFor();
     await page.waitForTimeout(200); // the files have come, the ranking has not
     await page.locator('.repos').getByText('meadow').click();
     await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
-    await page.waitForTimeout(800);
+    await release();
+    await page.waitForTimeout(300);
     assert.equal(await page.locator('.file').count(), 0);
   });
 });
