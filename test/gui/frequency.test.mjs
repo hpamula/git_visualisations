@@ -1,14 +1,14 @@
-// The order by how often files change, with a second bar for that: a frame below the bar of the size.
+// The order by how often files change, with a second bar for that below the bar of the size.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  colorOf, comparison, headerHeight, openGarden, openGardenComparison, pickOption, pointAtNothing, readPixels, rowPlace, SCALES, setUp, together,
-  versions, waitForFiles,
+  colorOf, comparison, GUTTER, headerHeight, openGarden, openGardenComparison, pickOption, pickView, pointAtNothing, readPixels, rowPlace,
+  SCALES, setUp, together, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
 const EPSILON = 0.04; // px: the browser keeps lengths in 1/64 px
-const GUTTER = 16;
+const START = GUTTER.files; // px before all bars
 const often = 'często zmieniane';
 
 // In how many commits up to this one each file existed, and in how many of those it was changed; for a history
@@ -56,8 +56,8 @@ const measure = async (page) => JSON.parse(await page.evaluate(() => {
       height,
       parts: [...row.querySelectorAll('.part')].map((part) => {
         const box = part.getBoundingClientRect();
-        const [, role, kind = 'size'] = part.className.split(' ');
-        return { kind, role, left: box.left - left, width: box.width, top: box.top - top, height: box.height };
+        const kind = part.style.width.includes('--rate') ? 'rate' : 'size'; // each has a unit of its own
+        return { kind, role: part.className.replace('part ', ''), left: box.left - left, width: box.width, top: box.top - top, height: box.height };
       }),
     };
   });
@@ -69,6 +69,7 @@ function near(actual, expected, message) {
   assert.ok(Math.abs(actual - expected) <= EPSILON, `${message}: ${actual} instead of ${expected}`);
 }
 
+const rateBars = (page) => page.locator('.file .part[style*="--rate"]');
 const chosenOrder = (page) => page.locator('[aria-label=kolejność] [aria-pressed=true]').innerText();
 const pointedText = (page) => page.locator('.pointed > :first-child').textContent();
 
@@ -83,7 +84,7 @@ together('often changed files', () => {
       const sorted = oftenFirst(files, ({ path }) => share(counts.get(path)));
       assert.ok(new Set(sorted.map(({ path }) => share(counts.get(path)))).size > 10);
       assert.notDeepEqual(sorted, files);
-      const start = ({ path }) => GUTTER + (view === 'bars' ? (path.split('/').length - 1) * 16 : 0);
+      const start = ({ path }) => START + (view === 'bars' ? (path.split('/').length - 1) * 16 : 0);
       const before = await measure(page);
 
       for (const scale of ['log₂', 'liniowa']) {
@@ -133,7 +134,7 @@ together('often changed files', () => {
         const file = sorted[index];
         const [before, after] = rates(file);
         assert.equal(row.height, 4 * slot + (view === 'bars' ? 2 : 0));
-        const sizes = file.status === 'same' ? [['size', 'muted', 0, 2 * slot - gap]] : [
+        const sizes = file.status === 'same' ? [['size', 'muted', 0, view === 'bars' ? 2 * (slot - gap) : 2 * slot - gap]] : [
           ...(before ? [['size', 'removed', 0, slot - gap]] : []),
           ...(after && file.toSize !== null ? [['size', 'added', slot, slot - gap]] : []),
         ];
@@ -145,27 +146,29 @@ together('often changed files', () => {
         if (view === 'names') {
           assert.deepEqual(row.facts.slice(1), [...(before ? [[inWords(before), 2 * slot + 1]] : []), ...(after ? [[inWords(after), 3 * slot + 1]] : [])]);
           const drawn = row.parts.filter(({ kind }) => kind === 'rate');
-          [before, after].filter(Boolean).forEach((count, i) => near(drawn[i].width, (share(count) / (1 / 3)) * (width - GUTTER), file.path));
+          [before, after].filter(Boolean).forEach((count, i) => near(drawn[i].width, (share(count) / (1 / 3)) * (width - START), file.path));
         }
       });
       assert.deepEqual(problems, []);
     });
   }
 
-  test('the second bar is only an outline of the same height', async (t) => {
+  test('the second bar is as full as the first one, at every height', async (t) => {
     const { page } = await openGarden(shared, t);
     await pickOption(page, often);
     await pointAtNothing(page);
     const { x, y } = await page.locator('.files').boundingBox();
-    const { width, pixels } = await readPixels(page, { x: x + GUTTER, y, width: 60, height: 14 }); // grows.txt
-    const row = (line) => [...pixels.subarray(line * width, line * width + 60)];
     const [colour, bg] = [0x4da3ff, 0];
-    for (const line of [0, 1, 2, 3, 4, 6, 10]) assert.deepEqual(row(line), Array(60).fill(colour), `line ${line}`);
-    for (const line of [7, 8, 9]) assert.deepEqual(row(line), [colour, ...Array(59).fill(bg)], `line ${line}`);
-    for (const line of [5, 11, 12, 13]) assert.deepEqual(row(line), Array(60).fill(bg), `line ${line}`);
-    const end = await page.locator('.file').first().locator('.rate').evaluate((part) => part.getBoundingClientRect().right);
-    const wall = await readPixels(page, { x: Math.round(end) - 2, y: y + 8, width: 2, height: 1 });
-    assert.deepEqual([...wall.pixels], [bg, colour], 'with a wall at its end');
+    for (const [key, times, slot] of [['0', 1, 6], ['-', 4, 2], ['+', 28, 30]]) {
+      for (let i = 0; i < times; i += 1) await page.keyboard.press(key);
+      const bars = await page.locator('.file').first().locator('.part').evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().right));
+      const end = Math.floor(Math.min(...bars) - x) - START; // of the shorter one of the two bars of grows.txt
+      assert.ok(end > 500);
+      const { width, pixels } = await readPixels(page, { x: x + START, y, width: end, height: 2 * slot + 2 });
+      const lines = Array.from({ length: 2 * slot + 2 }, (_, line) => [...new Set(pixels.subarray(line * width, (line + 1) * width))]);
+      const bar = Array(slot - 1).fill([colour]);
+      assert.deepEqual(lines, [...bar, [bg], ...bar, [bg], [bg], [bg]], `${slot} px`);
+    }
   });
 
   test('the rate stands next to the size of a file that is pointed at, and the header keeps its height', async (t) => {
@@ -213,9 +216,9 @@ together('often changed files', () => {
     const { files } = mock.repos.get('garden').files(mock.repos.get('garden').head);
     await pickOption(page, often);
     const textOf = async (path) => {
-      await pickOption(page, 'nazwy');
+      await pickView(page, 'names');
       const text = await page.locator('.file').filter({ has: page.locator('.base', { hasText: path }) }).locator('.fact').innerText();
-      await pickOption(page, 'paski');
+      await pickView(page, 'bars');
       return text;
     };
     assert.equal(files.length, 15);
@@ -228,7 +231,7 @@ together('often changed files', () => {
     assert.deepEqual(problems, []);
   });
 
-  test('a history that comes late or not at all does not hold up the files', async (t) => {
+  test('without the history files go by directories, and it is waited for when it comes late', async (t) => {
     const { mock, page, problems } = await shared.open(t, {
       address: '#repo=garden',
       prepare: (server) => {
@@ -242,19 +245,20 @@ together('often changed files', () => {
     await pickOption(page, often);
     assert.equal(await chosenOrder(page), often);
     assert.deepEqual(await names(), plain, 'the order of directories');
-    assert.equal(await page.locator('.rate').count(), 0);
+    assert.equal(await rateBars(page).count(), 0);
     await page.locator('.files').focus();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
     assert.equal(await pointedText(page), 'empty.txt  0 B');
 
     mock.fail('/history');
-    mock.delay('/history', 400);
+    mock.delay('/history', 1500);
     await page.reload();
+    await versions(page).first().waitFor();
+    assert.equal(await page.locator('.file').count(), 0, 'nothing that would change places in a moment');
     await waitForFiles(page, 'Hostile');
     assert.equal(await chosenOrder(page), often, 'the choice is remembered');
-    assert.equal(await page.locator('.rate').count(), 0);
-    await page.locator('.rate').first().waitFor({ state: 'attached' });
+    assert.equal(await rateBars(page).count(), plain.length);
     assert.equal((await names())[0], 'grows.txt', 'sorted as soon as the history is there');
     assert.deepEqual(problems, []);
   });

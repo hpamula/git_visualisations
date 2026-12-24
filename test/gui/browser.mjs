@@ -81,10 +81,18 @@ export const SCALES = {
   liniowa: (size, max) => size / max,
 };
 
+// Room before all bars, in px, for the two squares of a row.
+export const GUTTER = { files: 24, versions: 36 };
+
 // The edge of the header, where nothing reacts to the pointer; the panel is full of versions.
 export const pointAtNothing = (page) => page.mouse.move(800, 4);
 
 export const pickOption = (page, name) => page.locator('.options').getByText(name, { exact: true }).click();
+
+// The switch of descriptions: the view with them is called `names`, the one without them `bars`.
+const VIEWS = { names: 'tak', bars: 'nie' };
+export const pickView = (page, view) => page.locator('[aria-label=opisy]').getByText(VIEWS[view], { exact: true }).click();
+
 export const headerHeight = (page) => page.locator('header').evaluate((header) => header.clientHeight);
 
 export const title = (page) => page.locator('header .title');
@@ -140,11 +148,13 @@ export const rowPlace = (page, index) => page.locator('.files').evaluate((list, 
 
 export const subjectOf = (mock, id, sha) => mock.repos.get(id).find(sha).subject;
 
+const canvasPages = new WeakMap(); // context -> its page for pictures: opening one takes longer than all the rest
+
 // The pixels of a screenshot as numbers, 0xrrggbb, from the upper left corner.
 export async function readPixels(page, clip) {
   const data = (await page.screenshot({ caret: 'initial', clip })).toString('base64');
-  const canvasPage = await page.context().newPage();
-  const { width, bytes } = await canvasPage.evaluate(async (source) => {
+  if (!canvasPages.has(page.context())) canvasPages.set(page.context(), await page.context().newPage());
+  const { width, bytes } = await canvasPages.get(page.context()).evaluate(async (source) => {
     const picture = new Image();
     picture.src = `data:image/png;base64,${source}`;
     await picture.decode();
@@ -156,7 +166,106 @@ export async function readPixels(page, clip) {
     for (let i = 0; i < image.length; i += 8192) text += String.fromCharCode(...image.subarray(i, i + 8192));
     return { width: size.width, bytes: btoa(text) };
   }, data);
-  await canvasPage.close();
   const image = Buffer.from(bytes, 'base64');
   return { width, pixels: Uint32Array.from({ length: image.length / 4 }, (_, i) => image.readUInt32BE(i * 4) >>> 8) };
 }
+
+// ---- The two squares before every row of both lists
+
+const TEXTS = { dark: 0xe8e8e8, light: 0x1a1a1a };
+const MUTED = { dark: 0x7d7d7d, light: 0x707070 };
+const BACKGROUND = { dark: 0, light: 0xffffff };
+
+// The first square when it is lit, and the dot in its place when it is not: [left, top, width, height], worked out by
+// hand for rows whose bars take so many px.
+const SQUARES = {
+  1: { lit: [0, 0, 4, 1], dot: [0, 0, 3, 1] },
+  3: { lit: [0, 0, 4, 3], dot: [0, 0, 3, 3] },
+  5: { lit: [0, 0, 5, 5], dot: [1, 1, 3, 3] },
+  7: { lit: [0, 0, 7, 7], dot: [2, 2, 3, 3] },
+  11: { lit: [0, 2, 7, 7], dot: [2, 4, 3, 3] },
+  23: { lit: [0, 8, 7, 7], dot: [2, 10, 3, 3] },
+  29: { lit: [0, 11, 7, 7], dot: [2, 13, 3, 3] },
+  59: { lit: [0, 26, 7, 7], dot: [2, 28, 3, 3] },
+  119: { lit: [0, 56, 7, 7], dot: [2, 58, 3, 3] },
+  'a file with a name': { lit: [0, 6, 7, 7], dot: [2, 8, 3, 3] },
+  'a version with a name': { lit: [0, 9, 7, 7], dot: [2, 11, 3, 3] },
+};
+const SECOND = 11; // px from the first square to the second one
+
+// Everything painted before some rows, up to where bars begin; `wanted` has indexes of rows, { files, versions }, and so
+// does the answer, for each row [[colour, left, top, width, height]] in px from its corner. What is not a rectangle of
+// one colour in whole pixels falls into more than one. The last px is left out, for a smoothed letter may reach into it.
+export async function paintedBefore(page, wanted) {
+  const { boxes, theme } = await page.evaluate(([indexes, room]) => ({
+    boxes: Object.entries(indexes).flatMap(([kind, rows]) => {
+      const all = document.querySelectorAll(kind === 'files' ? '.file' : '.version');
+      return rows.map((row) => {
+        const { x, y, height } = all[row].getBoundingClientRect();
+        return { kind, x, y, height, width: room[kind] - 1 };
+      });
+    }),
+    theme: document.documentElement.dataset.theme,
+  }), [wanted, GUTTER]);
+  const [x, y] = ['x', 'y'].map((name) => Math.min(...boxes.map((box) => box[name])));
+  const [right, bottom] = [Math.max(...boxes.map((box) => box.x + box.width)), Math.max(...boxes.map((box) => box.y + box.height))];
+  const { width, pixels } = await readPixels(page, { x, y, width: right - x, height: bottom - y });
+  const found = Object.fromEntries(Object.keys(wanted).map((kind) => [kind, []]));
+  for (const box of boxes) {
+    const own = Array.from({ length: box.height }, (_, line) => (
+      [...pixels.subarray((box.y - y + line) * width + box.x - x, (box.y - y + line) * width + box.x - x + box.width)])).flat();
+    found[box.kind].push(rectanglesIn(own, box.width, BACKGROUND[theme]));
+  }
+  return { ...found, theme };
+}
+
+function rectanglesIn(pixels, width, bg) {
+  const found = [];
+  for (let start = 0; start < pixels.length; start += 1) {
+    const colour = pixels[start];
+    if (colour === bg) continue;
+    const [left, top] = [start % width, Math.floor(start / width)];
+    const isPart = (x, y) => x < width && pixels[y * width + x] === colour;
+    let [right, bottom] = [left, top];
+    while (isPart(right + 1, top)) right += 1;
+    while (Array.from({ length: right - left + 1 }, (_, i) => isPart(left + i, bottom + 1)).every(Boolean)) bottom += 1;
+    for (let line = top; line <= bottom; line += 1) pixels.fill(bg, line * width + left, line * width + right + 1);
+    found.push([colour, left, top, right - left + 1, bottom - top + 1]);
+  }
+  return found;
+}
+
+// Checks the squares on the screen, { files, versions }: of `rows`, the first square of those in `picked` is lit, the
+// others have a dot; the second one is there only for the row `pointed`. `height` is what the bars of a row take, or a
+// name from the table.
+export async function checkSquares(page, lists, message = '') {
+  const painted = await paintedBefore(page, Object.fromEntries(Object.entries(lists).map(([kind, { rows }]) => [kind, rows])));
+  const [lit, dot] = [TEXTS[painted.theme], MUTED[painted.theme]];
+  for (const [kind, { rows, height, picked = [], pointed = null }] of Object.entries(lists)) {
+    const edge = kind === 'files' ? 0 : 12;
+    const at = ([left, ...others], more = 0) => [edge + more + left, ...others];
+    rows.forEach((index, i) => {
+      const expected = [
+        picked.includes(index) ? [lit, ...at(SQUARES[height].lit)] : [dot, ...at(SQUARES[height].dot)],
+        ...(index === pointed ? [[lit, ...at(SQUARES[height].lit, SECOND)]] : []),
+      ].sort((a, b) => a[2] - b[2] || a[1] - b[1]);
+      assert.deepEqual(painted[kind][i], expected, `${message}: ${kind}, row ${index}, ${height}`);
+    });
+  }
+}
+
+// ---- What belongs to a row that is pointed at in the other list
+
+// Indexes of the rows that turned white because of it. A row without a bar has nothing to turn white.
+const touchedIn = (page, kind) => page.locator(`.${kind}`).evaluate((list) => {
+  const white = getComputedStyle(document.documentElement).color;
+  return [...list.querySelectorAll('.file, .version')].flatMap((row, index) => {
+    const isTouched = row.classList.contains('touched');
+    const bars = [...row.querySelectorAll('.part')].map((part) => getComputedStyle(part).backgroundColor === white);
+    const isWhite = isTouched || row.matches('#pointed, .aimed');
+    if (bars.some((bar) => bar !== isWhite)) return [`${index}: ${isWhite ? 'has another colour' : 'should keep its colour'}`];
+    return isTouched ? [index] : [];
+  });
+});
+export const touchedFiles = (page) => touchedIn(page, 'files');
+export const touchedVersions = (page) => touchedIn(page, 'versions');

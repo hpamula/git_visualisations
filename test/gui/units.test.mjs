@@ -54,12 +54,12 @@ test('files by size: the longest bar first, equal ones as they were, unknown one
   assert.equal(names('directories', version), 'abcdefgh');
   assert.equal(names('size', version), 'gdaehcbf');
 
-  // In a comparison the largest of all copies counts, whatever happened to the file.
+  // In a comparison the largest of all copies whose size is known counts, whatever happened to the file.
   assert.equal(names('size', [
     ['a', 'same', [40], [40]], ['b', 'changed', [10], [90]], ['c', 'changed', [95], [1]], ['d', 'added', [], [92]],
     ['e', 'removed', [91], []], ['f', 'changed', [40], [40]], ['g', 'changed', [null], [5000]], ['h', 'changed', [5000], [null]],
     ['i', 'added', [], [null]], ['j', 'same', [0], [0]], ['k', 'changed', [1, 93], [2]],
-  ]), 'ckdebafjghi');
+  ]), 'ghckdebafji');
 
   assert.equal(names('size', []), '');
   const files = Object.freeze([{ path: 'a', size: 1 }, { path: 'b', size: 2 }]);

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, openGardenComparison, pickOption, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
+  openGarden, openGardenComparison, pickOption, pickView, readPixels, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
   WIDTHS,
 } from './browser.mjs';
 
@@ -54,13 +54,46 @@ together('Escape', () => {
     const { page, files, problems } = await openGardenComparison(shared, t);
     await pick(page, files.findIndex(({ path }) => path === 'README.md'), files.findIndex(({ path }) => path === 'grows.txt'));
     await pickOption(page, 'różnice');
-    await pickOption(page, 'nazwy');
+    await pickView(page, 'names');
     assert.deepEqual(await isPicked(page), [true, 1]);
     await page.keyboard.press('Escape');
     assert.deepEqual(await isPicked(page), [false, 0]);
     await pickOption(page, 'wszystkie');
-    await pickOption(page, 'paski');
+    await pickView(page, 'bars');
     assert.deepEqual(await isPicked(page), [false, 0]);
+    assert.deepEqual(problems, []);
+  });
+
+  // A key pressed after a click makes the browser show where the focus is; the lists have the second square for that.
+  for (const view of ['bars', 'names']) test(`neither this key nor another one draws a frame around a list: ${view}`, async (t) => {
+    const { page, problems } = await openGarden(shared, t, { view });
+    await page.locator('.version .part').first().waitFor({ state: 'attached' });
+    const picture = async () => {
+      await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+      return Buffer.from((await readPixels(page)).pixels.buffer);
+    };
+    const check = async (name, before, ...keys) => {
+      for (const key of keys) await page.keyboard.press(key);
+      const focus = await page.evaluate(() => {
+        const element = document.activeElement;
+        return [element.classList[0], element.matches(':focus-visible'), getComputedStyle(element).outlineStyle];
+      });
+      assert.deepEqual(focus, [name, true, 'none'], `${keys}`);
+      assert.ok(before.equals(await picture()), `${name}: the window looks the same after ${keys}`);
+    };
+    const { x, y } = await rowPlace(page, 4);
+    await page.mouse.move(x + 300, y);
+    const pointed = await picture();
+    await page.mouse.click(x + 300, y);
+    assert.deepEqual(await isPicked(page), [true, 1]);
+    await check('files', pointed, 'Escape');
+    await check('files', pointed, 'b', 'b');
+    await check('files', pointed, '+', '0');
+
+    await versions(page).nth(0).click({ position: { x: 200, y: 3 } }); // it is the one on the screen
+    const chosen = await picture();
+    await check('version', chosen, 'Escape');
+    await check('version', chosen, '+', '0');
     assert.deepEqual(problems, []);
   });
 
@@ -162,7 +195,7 @@ together('shortcuts', () => {
     const groups = await page.locator('.shortcuts').evaluate((panel) => Object.fromEntries([...panel.querySelectorAll('h2')].map((name) => (
       [name.textContent, [...name.nextElementSibling.querySelectorAll('dt')].map((key) => [key.textContent, key.nextElementSibling.textContent])]))));
     assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([name, keys]) => [name, keys.map(([key]) => key)])), {
-      'pliki, w widoku pasków': ['↑ ↓', 'PgUp PgDn', 'Home End', 'Enter, spacja'],
+      pliki: ['↑ ↓', 'PgUp PgDn', 'Home End', 'Enter, spacja'],
       wersje: ['↑ ↓', 'Home End', 'Enter', 'spacja', 'Ctrl albo Shift + klik'],
       wszędzie: ['Esc', 'B', '+ −', '0', 'Tab'],
     });
@@ -180,7 +213,7 @@ together('shortcuts', () => {
     const { mock, page } = await openGarden(shared, t);
     await button(page, 'skróty').click();
     const actions = await page.locator('.shortcuts h2:text-is("wersje") + dl dd').allInnerTexts();
-    assert.deepEqual(actions, ['nowsza, starsza wersja', 'najnowsza, najstarsza wersja', 'pokaż wersję', 'dodaj do porównania albo usuń', 'to samo myszą']);
+    assert.deepEqual(actions, ['nowsza, starsza wersja', 'najnowsza, najstarsza wersja', 'pokaż wersję', 'dodaj do porównania albo usuń, a przy porównaniu grup pokaż wersję', 'to samo myszą']);
     const shas = mock.repos.get('garden').versions().versions.map(({ sha }) => sha); // from the newest
     const after = async (key) => {
       await page.keyboard.press(key);
@@ -280,11 +313,11 @@ together('keys that work everywhere', () => {
     assert.deepEqual(await heights(page), height(30));
     await page.keyboard.press('0');
     // Names have their own height.
-    await pickOption(page, 'nazwy');
+    await pickView(page, 'names');
     const { file } = await heights(page);
     await page.keyboard.press('+');
     assert.equal((await heights(page)).file, file);
-    await pickOption(page, 'paski');
+    await pickView(page, 'bars');
     assert.deepEqual(await heights(page), height(6), 'nor does it change unseen');
     assert.deepEqual(problems, []);
   });
@@ -295,13 +328,16 @@ together('keys that work everywhere', () => {
     const index = await page.locator('.file').evaluateAll((rows) => rows.findIndex((row) => row.ariaLabel.startsWith('~ grows')));
     assert.ok(index >= 0 && files.length);
     for (let i = 0; i < 4; i += 1) await page.keyboard.press('+');
-    const look = () => page.locator('.file').nth(index).evaluate((row) => {
+    const same = await page.locator('.file').evaluateAll((rows) => rows.findIndex((row) => row.ariaLabel.startsWith('README.md')));
+    const look = (at = index) => page.locator('.file').nth(at).evaluate((row) => {
       const { top, height } = row.getBoundingClientRect();
       return [height, ...[...row.querySelectorAll('.part')].map((part) => part.getBoundingClientRect()).map((part) => [part.top - top, part.height])];
     });
     assert.deepEqual(await look(), [42, [0, 9], [10, 9], [20, 9], [30, 9]]);
+    assert.deepEqual(await look(same), [42, [0, 18], [20, 9], [30, 9]], 'one bar for both sizes');
     await page.keyboard.press('0');
     assert.deepEqual(await look(), [26, [0, 5], [6, 5], [12, 5], [18, 5]]);
+    assert.deepEqual(await look(same), [26, [0, 10], [12, 5], [18, 5]]);
   });
 
   test('the bar that is pointed at stays where it is, without one the first in sight does', async (t) => {

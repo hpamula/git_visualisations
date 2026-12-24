@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  comparison, openGarden, pickOption, pointAtNothing, readPixels, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES, together, versions,
-  waitForFiles,
+  checkSquares, comparison, GUTTER, openGarden, pickOption, pickView, pointAtNothing, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES,
+  together, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -35,7 +35,7 @@ function when({ time }) {
 }
 
 // Every row; those out of sight are drawn for the measurement.
-const measure = async (page) => JSON.parse(await page.locator('.versions').evaluate((list) => {
+const measure = async (page) => JSON.parse(await page.locator('.versions').evaluate((list, start) => {
   const { left } = list.getBoundingClientRect();
   const rows = [...list.children];
   rows.forEach((row) => row.style.setProperty('content-visibility', 'visible'));
@@ -44,7 +44,7 @@ const measure = async (page) => JSON.parse(await page.locator('.versions').evalu
     return {
       top: box.top + list.scrollTop,
       height: box.height,
-      room: list.clientWidth - 34 - 8,
+      room: list.clientWidth - start - 8,
       texts: [...row.querySelectorAll('.subject, .details')].map((text) => text.getBoundingClientRect().height),
       detailsEnd: row.querySelector('.details').getBoundingClientRect().bottom - box.top,
       parts: [...row.querySelectorAll('.part')].map((part) => {
@@ -55,7 +55,7 @@ const measure = async (page) => JSON.parse(await page.locator('.versions').evalu
   });
   rows.forEach((row) => row.style.removeProperty('content-visibility'));
   return JSON.stringify(result);
-}));
+}, GUTTER.versions));
 
 function checkBars(rows, sizes, { view, scale }) {
   assert.equal(rows.length, sizes.length);
@@ -69,7 +69,7 @@ function checkBars(rows, sizes, { view, scale }) {
     assert.equal(row.parts.length, sizes[index] === null ? 0 : 1, `row ${index}`);
     if (sizes[index] === null) return;
     const [{ left, width, top, height }] = row.parts;
-    assert.equal(left, 34, 'all bars start next to the dots');
+    assert.equal(left, GUTTER.versions, 'all bars start after the squares');
     assert.deepEqual([top, height], view === 'bars' ? [0, 5] : [row.detailsEnd + 2, 3], `row ${index}`);
     const expected = SCALES[scale](sizes[index], max) * row.room;
     assert.ok(Math.abs(width - expected) <= EPSILON, `row ${index}: ${width} instead of ${expected}`);
@@ -110,8 +110,8 @@ together('bars of versions', () => {
     await barsAreThere(page);
     const sizes = sizesOf(mock.repos.get('landscape'));
     assert.ok(new Set(sizes).size > 1000);
-    for (const [view, name] of [['bars', 'paski'], ['names', 'nazwy']]) {
-      await pickOption(page, name);
+    for (const view of ['bars', 'names']) {
+      await pickView(page, view);
       for (const scale of ['liniowa', 'log₂']) {
         await pickOption(page, scale);
         checkBars(await measure(page), sizes, { view, scale });
@@ -180,7 +180,7 @@ together('bars of versions', () => {
     assert.equal(await pointedText(page), '');
 
     // With names in the list the line has nothing to add; the version is still pointed at, for the files it changed.
-    await pickOption(page, 'nazwy');
+    await pickView(page, 'names');
     await versions(page).nth(1).hover();
     assert.deepEqual(await aimedRows(page), [1]);
     assert.equal(await page.locator('.pointed').isVisible(), false);
@@ -263,8 +263,7 @@ together('bars of versions', () => {
     const { mock, page, problems } = await openGarden(shared, t);
     await barsAreThere(page);
     // With keys: a file, then a version, which is opened.
-    await page.locator('.files').focus();
-    await page.keyboard.press('ArrowDown');
+    await page.locator('.files').focus(); // the first file
     await page.keyboard.press('ArrowDown');
     assert.equal(await pointedText(page), 'empty.txt  0 B');
     await versions(page).first().focus();
@@ -289,7 +288,7 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
-  test('two versions are chosen with the dot, or with Ctrl and a click anywhere on the row', async (t) => {
+  test('two versions are chosen with the squares, or with Ctrl and a click anywhere on the row', async (t) => {
     const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     const shas = mock.repos.get('landscape').versions().versions.map(({ sha }) => sha);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
@@ -301,12 +300,16 @@ together('bars of versions', () => {
     await click(12, 200);
     await chosen(12);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[12]));
-    await click(13, 17); // the dot of the very next one
+    await click(13, 14); // the first square of the very next one
     await chosen(12, 13);
     await waitForFiles(page, '→');
-    const dots = await versions(page).evaluateAll((rows) => rows.slice(11, 15).map((row) => getComputedStyle(row.querySelector('.check'), '::before').width));
-    assert.deepEqual(dots, ['3px', '12px', '12px', '3px'], 'the dots of the chosen ones are bars themselves');
-    await click(13, 2); // the whole strip on the left does the same
+    await checkSquares(page, { versions: { rows: [11, 12, 13, 14], height: 5, picked: [12, 13], pointed: 13 } });
+    await click(13, 2); // the whole strip on the left does the same, up to the bars
+    await chosen(12);
+    await waitForFiles(page, subjectOf(mock, 'landscape', shas[12]));
+    await click(13, 35);
+    await chosen(12, 13);
+    await click(13, 26); // the second square
     await chosen(12);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[12]));
 
@@ -336,7 +339,7 @@ together('bars of versions', () => {
     };
     await press(5, 100, true);
     assert.deepEqual(await selectedShas(page), [shas[5]]);
-    await press(7, 17, false); // the dot
+    await press(7, 14, false); // the first square
     assert.deepEqual(await selectedShas(page), [shas[5], shas[7]]);
     // Further away it is not a click on any of them.
     const [from, to] = [await versions(page).nth(1).boundingBox(), await versions(page).nth(3).boundingBox()];
@@ -389,9 +392,9 @@ together('bars of versions', () => {
     });
     for (const index of [0, 500, 1500]) {
       await page.locator('.versions').evaluate((list, top) => { list.scrollTop = top; }, index * ROW);
-      await pickOption(page, 'nazwy');
+      await pickView(page, 'names');
       assert.equal(await first(), index);
-      await pickOption(page, 'paski');
+      await pickView(page, 'bars');
       assert.equal(await first(), index);
       assert.equal(await scrolled(page), index * ROW);
     }
@@ -420,9 +423,9 @@ together('bars of versions', () => {
       return box.top >= list.top && box.bottom <= list.bottom;
     });
     await versions(page).nth(60).click();
-    for (const name of ['nazwy', 'paski', 'nazwy']) {
-      await pickOption(page, name);
-      assert.ok(await isSeen(60), name);
+    for (const view of ['names', 'bars', 'names']) {
+      await pickView(page, view);
+      assert.ok(await isSeen(60), view);
     }
   });
 
@@ -440,9 +443,9 @@ together('bars of versions', () => {
       await pickOption(page, option);
       return page.evaluate(() => { window.observer.disconnect(); return [...window.changes].sort(); });
     };
-    assert.deepEqual(await changesAfter('nazwy'), ['data-view of versions']);
+    assert.deepEqual(await changesAfter('tak'), ['data-view of versions', 'style of versions']);
     assert.deepEqual(await changesAfter('liniowa'), ['style of part']);
-    assert.deepEqual(await changesAfter('paski'), ['data-view of versions']);
+    assert.deepEqual(await changesAfter('nie'), ['data-view of versions', 'style of versions']);
   });
 
   test('a very long history', async (t) => {
@@ -472,7 +475,7 @@ together('bars of versions', () => {
     assert.equal(await noteOnSizes(page).evaluate((element) => getComputedStyle(element).color), 'rgb(125, 125, 125)');
     await versions(page).first().hover();
     assert.match(await pointedText(page), / {2}wielkość nieznana {2}/);
-    await pickOption(page, 'nazwy');
+    await pickView(page, 'names');
     checkBars(await measure(page), sizes, { view: 'names', scale: 'log₂' });
     assert.match(await note(page), /^bez znanej wielkości: 1 z 4 wersji, /, 'in both views');
 
@@ -532,22 +535,18 @@ together('bars of versions', () => {
     });
     await waitForFiles(page, 'Known');
     await barsAreThere(page);
-    const fg = theme === 'dark' ? 0xe8e8e8 : 0x1a1a1a;
-    const marks = async (index) => { // the pixels at the place where bars begin
-      const { x, y } = await versions(page).nth(index).boundingBox();
-      return [...(await readPixels(page, { x: x + 33, y, width: 3, height: 5 })).pixels].map((pixel) => pixel === fg);
-    };
-    const line = Array(5).fill([false, true, false]).flat();
-    for (const index of [1, 2]) {
+    const check = (pointed, message) => checkSquares(page, { versions: { rows: [0, 1, 2], height: 5, picked: [0], pointed } }, message);
+    for (const index of [1, 2]) { // of unknown size, and without any files
       await pointAtNothing(page);
-      assert.deepEqual(await marks(index), Array(15).fill(false));
+      await check(null, 'nothing');
       await versions(page).nth(index).hover();
-      assert.deepEqual(await marks(index), line, `version ${index}, mouse`);
+      await check(index, 'mouse');
       await pointAtNothing(page);
       await versions(page).nth(index - 1).focus();
       await page.keyboard.press('ArrowDown');
-      assert.deepEqual(await marks(index), line, `version ${index}, keyboard`);
+      await check(index, 'keyboard');
       await page.evaluate(() => document.activeElement.blur());
+      await check(null, 'nothing again');
     }
   });
 
@@ -698,7 +697,7 @@ together('the size of the whole repository in the header', () => {
       assert.ok((await versions(page).nth(index).getAttribute('aria-label')).endsWith(`, ${inWords(bytes)}`));
       assert.ok(!(await facts(page)).some((text) => text.includes('bez znanej wielkości')), 'nothing is unknown');
     }
-    await pickOption(page, 'nazwy');
+    await pickView(page, 'names');
     assert.equal((await facts(page))[4], `całe repo: ${inWords(sizesOf(repo)[1500])}`);
     assert.deepEqual(problems, []);
   });
@@ -711,7 +710,7 @@ together('the size of the whole repository in the header', () => {
     await versions(page).nth(3).locator('.check').click();
     await waitForFiles(page, '→');
     const total = `całe repo: ${inWords(sizes[3])} → ${inWords(sizes[2])}`;
-    for (const option of ['różnice', 'wszystkie', 'nazwy', 'największe', 'liniowa']) {
+    for (const option of ['różnice', 'wszystkie', 'tak', 'największe', 'liniowa']) {
       await pickOption(page, option);
       assert.equal((await facts(page))[4], total, option);
     }

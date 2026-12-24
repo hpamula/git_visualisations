@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HOSTILE } from '../support/mock-server.mjs';
 import {
-  headerHeight, openGarden, openGardenComparison, pickOption, pointAtNothing, readPixels, rowPlace, setUp, title, together, versions, waitForFiles,
+  checkSquares, GUTTER, headerHeight, openGarden, openGardenComparison, pickOption, pickView, pointAtNothing, readPixels, rowPlace, setUp, title,
+  together, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -19,11 +20,11 @@ const copyButton = (page) => page.locator('.selection').getByText('kopiuj', { ex
 const clearButton = (page) => page.locator('.selection').getByText('wyczyść', { exact: true });
 const listHeight = (page) => page.locator('.files').evaluate((list) => list.clientHeight);
 
-// The marked rows; in the view of bars a screen reader is told the same.
+// The marked rows; a screen reader is told the same.
 const picked = (page) => page.locator('.files').evaluate((list) => [...list.querySelectorAll('.file')].flatMap((row, index) => {
   const isPicked = row.classList.contains('picked');
   const told = row.getAttribute('aria-selected');
-  if (told !== (list.dataset.view === 'bars' ? String(isPicked) : null)) return [`${index}: aria-selected is ${told}`];
+  if (told !== String(isPicked)) return [`${index}: aria-selected is ${told}`];
   return isPicked ? [index] : [];
 }));
 
@@ -207,21 +208,21 @@ together('selection', () => {
     await check(page, [indexOf('README.md')], ['README.md  1000 B']);
   });
 
-  test('names: every picked file is marked, also without a visible frame', async (t) => {
-    const { page, indexOf } = await openGarden(shared, t, { view: 'names' });
+  for (const [view, height] of [['bars', 5], ['names', 'a file with a name']]) test(`only the first square of a picked file changes, also without a visible bar: ${view}`, async (t) => {
+    const { page, files, indexOf } = await openGarden(shared, t, { view });
     await pickOption(page, 'liniowa');
-    for (const name of ['empty.txt', 'not-downloaded.bin', 'src/a/b/c/deep.mjs', 'README.md']) {
-      // The part of the name's place that has the colour of texts; letters alone take little of it.
-      const share = async () => {
-        await page.mouse.move(100, 500);
-        const { x, y, width, height } = await page.locator('.files .base').nth(indexOf(name)).boundingBox();
-        const { pixels } = await readPixels(page, { x: Math.ceil(x), y: Math.ceil(y) + 1, width: Math.floor(width) - 1, height: Math.floor(height) - 2 });
-        return pixels.filter((pixel) => pixel === 0xe8e8e8).length / pixels.length;
-      };
-      const before = await share();
-      await clickRow(page, indexOf(name));
-      const after = await share();
-      assert.ok(before < 0.2 && after > 0.4, `${name}: ${before} → ${after}`);
+    const { x, y, width } = await page.locator('.files').boundingBox();
+    const picture = async () => {
+      await page.mouse.move(100, 500);
+      const clip = { x: x + GUTTER.files, y, width: Math.floor(width) - GUTTER.files, height: files.length * (view === 'bars' ? 6 : NAMES) };
+      return Buffer.from((await readPixels(page, clip)).pixels.buffer);
+    };
+    const before = await picture();
+    const picks = ['empty.txt', 'not-downloaded.bin', 'src/a/b/c/deep.mjs', 'README.md'].map(indexOf);
+    for (const [count, index] of picks.entries()) {
+      await clickRow(page, index);
+      assert.ok(before.equals(await picture()), `${files[index].path}: its bar and its name stay as they were`);
+      await checkSquares(page, { files: { rows: files.map((_, i) => i), height, picked: picks.slice(0, count + 1) } });
     }
   });
 
@@ -239,14 +240,17 @@ together('selection', () => {
     }
   });
 
-  test('Enter and Space pick the file pointed at', async (t) => {
-    const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+  for (const view of ['bars', 'names']) test(`Enter and Space pick the file pointed at: ${view}`, async (t) => {
+    const { mock, page, problems } = await shared.open(t, { view, prepare: (server) => { server.failRefresh = true; } });
     const repo = mock.repos.get('landscape');
     await waitForFiles(page, repo.find(repo.head).subject);
     const paths = repo.files(repo.head).files.map((file) => file.path);
     const list = page.locator('.files');
     const pickedPaths = async () => (await lines(page))?.map((line) => line.replace(/ {2}[\d.]+ \S+$/, ''));
+    // Nothing is pointed at when the pointer has left the list.
     await list.focus();
+    await page.mouse.move((await rowPlace(page, 9)).x + 200, (await rowPlace(page, 9)).y);
+    await pointAtNothing(page);
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     await check(page, [], null);
@@ -272,17 +276,16 @@ together('selection', () => {
     assert.ok(await list.evaluate((element) => element === document.activeElement), 'the keyboard stays in the list');
 
     // Pointed at with the mouse, picked with a key.
-    const { x, y } = await rowPlace(page, 40);
+    const { x, y } = await rowPlace(page, 20);
     await page.mouse.move(x + 200, y);
     await page.keyboard.press('Enter');
-    assert.deepEqual(await pickedPaths(), [paths[0], paths[2], paths[40]]);
+    assert.deepEqual(await pickedPaths(), [paths[0], paths[2], paths[20]]);
     assert.deepEqual(problems, []);
   });
 
   test('a key held down picks once', async (t) => {
     const { page } = await openGarden(shared, t);
-    await page.locator('.files').focus();
-    await page.keyboard.press('ArrowDown');
+    await page.locator('.files').focus(); // the first file in sight has it
     for (const [key, count] of [['Enter', 1], ['Space', 0]]) {
       for (let i = 0; i < 4; i += 1) await page.keyboard.down(key); // all but the first one are repeats
       await page.keyboard.up(key);
@@ -308,13 +311,29 @@ together('selection', () => {
     await page.locator('.files').focus();
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
+    await check(page, [1], ['empty.txt  0 B']);
     await clearButton(page).focus();
     await page.keyboard.press('Enter');
     await check(page, [], null);
     assert.ok(await page.locator('.files').evaluate((list) => list === document.activeElement));
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await check(page, [1], ['empty.txt  0 B']);
+    assert.equal((await picked(page)).length, 1);
+  });
+
+  test('coming back from the field with keys shows where the focus is', { todo: 'no file is pointed at then, so nothing shows it' }, async (t) => {
+    const { page } = await openGarden(shared, t);
+    const hasPlace = async () => [await page.evaluate(() => document.activeElement.classList[0]), await page.locator('#pointed').count()];
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await hasPlace(), ['files', 1]);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.deepEqual(await hasPlace(), ['files', 1], 'Shift+Tab');
+    await clearButton(page).focus();
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await hasPlace(), ['files', 1], 'the button that puts all files back');
   });
 
   test('lines of a comparison have signs and both sizes; a file that a version does not have says so', async (t) => {
@@ -377,7 +396,7 @@ together('selection', () => {
     const indexes = ['grows.txt', 'README.md', 'old.txt'].map(indexOf);
     for (const index of indexes) await clickRow(page, index);
     await check(page, indexes, expected);
-    for (const option of ['liniowa', 'nazwy', 'log₂', 'paski']) {
+    for (const option of ['liniowa', 'tak', 'log₂', 'nie']) {
       await pickOption(page, option);
       await check(page, indexes, expected);
     }
@@ -646,61 +665,50 @@ for (const [kind, withoutClipboard] of Object.entries({
 }
 
 together('from the list to the field and back', () => {
-  const MUTED = 0x7d7d7d;
-
-  // Lines of pixels in which there is something between the left edge and the bars, and the middle of the first
-  // bar as the browser has laid it out, both in px from the top of the row.
-  async function lineBefore(page, index) {
+  // A picked file under the pointer has everything that a row can have. Its line of pixels between the squares and the
+  // scrollbar has the first bar, and nothing before or after it.
+  async function checkAround(page, index, start, message) {
+    const { x, y } = await rowPlace(page, index);
+    await page.mouse.move(x + 300, y);
     const row = page.locator('.file').nth(index);
-    const { left, top, start, height, middle } = await row.evaluate((element) => {
+    assert.deepEqual(await row.evaluate((element) => [element.id, element.ariaSelected]), ['pointed', 'true'], message);
+    const { width, room, bar, height } = await row.evaluate((element) => {
       const box = element.getBoundingClientRect();
-      const bar = element.querySelector('.part')?.getBoundingClientRect();
-      return {
-        left: box.left, top: box.top, height: box.height, start: parseFloat(getComputedStyle(element).paddingLeft),
-        middle: bar ? (bar.top + bar.bottom - 1) / 2 - box.top : null,
-      };
+      const { left, right, top, bottom } = element.querySelector('.part').getBoundingClientRect();
+      return { width: box.width, height: box.height, room: box.top, bar: { left: left - box.left, right: right - box.left, top: top - box.top, bottom: bottom - box.top } };
     });
-    const { width, pixels } = await readPixels(page, { x: left, y: top, width: start, height });
-    const painted = Array.from({ length: height }, (_, y) => [...pixels.subarray(y * width, (y + 1) * width)])
-      .flatMap((line, y) => (line.some((colour) => colour !== 0) ? [{ y, isWhole: line.every((colour) => colour === MUTED) }] : []));
-    return { start, middle, painted };
-  }
-
-  async function checkLine(page, index, start, message) {
-    const line = await lineBefore(page, index);
-    assert.equal(line.start, start, message);
-    assert.deepEqual(line.painted.map(({ isWhole }) => isWhole), [true], `${message}: one line, from the edge to the bar`);
-    assert.ok(Math.abs(line.painted[0].y - line.middle) <= 0.5, `${message}: at ${line.painted[0].y}, the middle is ${line.middle}`);
-  }
-
-  test('a line leads from the left edge to the bar of a picked file, at any depth and height', async (t) => {
-    const { page, indexOf } = await openGarden(shared, t);
-    const starts = { 'README.md': 16, 'docs/spaces in name.txt': 32, 'src/a/b/c/deep.mjs': 80 };
-    const names = Object.keys(starts).filter((path) => indexOf(path) >= 0);
-    assert.ok(names.length >= 2);
-    for (const path of names) {
-      await pointAtNothing(page);
-      assert.deepEqual((await lineBefore(page, indexOf(path))).painted, [], `${path}: not before it is picked`);
-      await clickRow(page, indexOf(path));
+    assert.equal(bar.left, start, message);
+    const { pixels } = await readPixels(page, { x: x + GUTTER.files, y: room, width: width - GUTTER.files, height });
+    const painted = (line) => [...pixels.subarray(line * (width - GUTTER.files), (line + 1) * (width - GUTTER.files))]
+      .flatMap((colour, at) => (colour === 0 ? [] : [at + GUTTER.files]));
+    for (let line = 0; line < height; line += 1) {
+      const columns = painted(line);
+      if (columns.length) {
+        assert.deepEqual([columns[0], columns.length], [start, columns.at(-1) - start + 1], `${message}: line ${line} has one piece, the bar`);
+      }
+      if (line >= bar.top && line < bar.bottom) assert.ok(Math.abs(columns.at(-1) + 1 - bar.right) <= 0.5, `${message}: the bar ends where it should`);
     }
-    await pointAtNothing(page);
-    for (const path of names) await checkLine(page, indexOf(path), starts[path], path);
-    for (const key of ['+', '+', '+', '0', '-', '-']) {
+  }
+
+  test('no line leads to the bar of a file or from it, at any depth and height', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t);
+    const starts = { 'README.md': 24, 'src/index.mjs': 40, 'src/a/b/c/deep.mjs': 88 };
+    for (const path of Object.keys(starts)) await clickRow(page, indexOf(path));
+    for (const key of ['0', '+', '+', '+', '0', '-', '-', '-', '-']) {
       await page.keyboard.press(key);
-      for (const path of names) await checkLine(page, indexOf(path), starts[path], `${path} after ${key}`);
+      for (const [path, start] of Object.entries(starts)) await checkAround(page, indexOf(path), start, `${path} after ${key}`);
     }
   });
 
-  test('in a comparison it leads to the first bar, wherever that is', async (t) => {
+  test('nor in a comparison', async (t) => {
     const { page, files, indexOf } = await openGardenComparison(shared, t);
     const byStatus = ['same', 'changed', 'removed', 'added'].map((status) => files.find((file) => file.status === status && (file.toSize ?? file.fromSize) > 0));
     for (const { path } of byStatus) await clickRow(page, indexOf(path));
     for (const order of ['foldery', 'często zmieniane']) {
       await pickOption(page, order);
-      await pointAtNothing(page);
       for (const { path, status } of byStatus) {
         const index = await page.locator('.file').evaluateAll((rows, name) => rows.findIndex((row) => row.ariaLabel.replace(/^[+−~] /, '').startsWith(`${name},`)), path);
-        await checkLine(page, index, 16 * path.split('/').length, `${order}, ${status}`);
+        await checkAround(page, index, 24 + 16 * (path.split('/').length - 1), `${order}, ${status}`);
       }
     }
   });
@@ -738,8 +746,8 @@ together('from the list to the field and back', () => {
     await waitForFiles(page, repo.find(repo.head).subject);
     for (const index of [70, 3, 55, 20, 41, 8, 66]) await clickRow(page, index);
     const orders = [];
-    for (const view of ['paski', 'nazwy']) {
-      await pickOption(page, view);
+    for (const view of ['bars', 'names']) {
+      await pickView(page, view);
       for (const order of ['foldery', 'największe', 'często zmieniane']) {
         await pickOption(page, order);
         const listed = await page.locator('.file.picked').evaluateAll((rows) => rows.map((row) => row.querySelector('.name')?.textContent ?? row.ariaLabel.replace(/, [^,]*$/, '')));
@@ -770,7 +778,10 @@ together('from the list to the field and back', () => {
     const list = page.locator('.files');
     const indexes = [2, 700, 1500];
     for (const index of indexes) {
-      await list.evaluate((element, top) => { element.scrollTop = top; }, Math.max(0, index * step - 200));
+      await list.evaluate((element, top) => new Promise((resolve) => { // rows that come into sight are there with the next frame
+        element.scrollTop = top;
+        requestAnimationFrame(() => requestAnimationFrame(resolve));
+      }), Math.max(0, index * step - 200));
       await clickRow(page, index);
     }
     assert.deepEqual(await picked(page), indexes);
@@ -785,6 +796,8 @@ together('from the list to the field and back', () => {
       if (line === 0) assert.equal(scrollTop, 0, 'near the beginning there is nothing to scroll');
       else assert.ok(Math.abs(y - (top + height / 2)) <= 1, `${y} is not the middle of ${top} + ${height}`);
     }
+    await pickOption(page, 'liniowa');
+    assert.equal(await pointed(), indexes[1], 'in another scale it is still the one');
     assert.deepEqual(await picked(page), indexes, 'nothing is put back');
     assert.deepEqual(await lines(page), text);
     assert.deepEqual(problems, []);

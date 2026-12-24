@@ -1,15 +1,15 @@
-// The default view: thin bars with an indent, coloured by extension, and the name of the one pointed at.
+// The default view, without descriptions: thin bars with an indent, coloured by extension, and the name of the one
+// pointed at.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  colorOf, comparison, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pointAtNothing, readPixels, rowPlace,
-  SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+  checkSquares, colorOf, comparison, GUTTER, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pickView, pointAtNothing,
+  readPixels, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
 const EPSILON = 0.04; // px: the browser keeps lengths in 1/64 px
 const INDENT = 16;
-const GUTTER = 16; // px before all bars, for the line that leads to a picked one
 const SLOT = 6; // px from one bar to the next
 
 const COLOURS = {
@@ -56,7 +56,7 @@ function checkBars({ width, height, rows }, files, expectedParts, scale, theme) 
   const expected = files.map(expectedParts);
   const max = Math.max(...expected.flat().map(({ size }) => size));
   const value = (size) => SCALES[scale](size, max);
-  const start = (file) => GUTTER + (file.path.split('/').length - 1) * INDENT;
+  const start = (file) => GUTTER.files + (file.path.split('/').length - 1) * INDENT;
   // One multiplier for all: the largest with which no bar crosses the right edge.
   const multiplier = Math.min(...files.flatMap((file, index) => expected[index].map(({ size }) => (width - start(file)) / value(size))));
   assert.ok(multiplier > 0 && multiplier <= width + EPSILON);
@@ -72,7 +72,7 @@ function checkBars({ width, height, rows }, files, expectedParts, scale, theme) 
       near(part.left, start(file), `${file.path} start`);
       near(part.right, start(file) + multiplier * value(size), `${file.path} end`);
       assert.ok(part.right <= width + EPSILON, 'nothing sticks out');
-      assert.deepEqual([part.top, part.height], [at * SLOT, span * SLOT - 1], file.path);
+      assert.deepEqual([part.top, part.height], [at * SLOT, span * (SLOT - 1)], file.path); // twice as high is exactly that
       assert.equal(part.colour, rgb(COLOURS[theme][role]), file.path);
       furthest = Math.max(furthest, part.right);
     });
@@ -170,24 +170,49 @@ together('bars', () => {
       const bg = theme === 'dark' ? '#000000' : '#ffffff';
       const lines = (...counts) => counts.flatMap(([count, colour]) => Array(count).fill(colour));
       const nothing = lines([14, bg]);
-      assert.deepEqual(column(indexOf('grows.txt'), GUTTER), lines([5, removed], [1, bg], [5, added], [3, bg]), 'the older above the newer');
-      assert.deepEqual(column(indexOf('grows.txt'), GUTTER - 1), nothing, 'the room before all bars');
-      assert.deepEqual(column(indexOf('old.txt'), GUTTER), lines([5, removed], [9, bg]));
-      assert.deepEqual(column(indexOf('src/new.mjs'), GUTTER + INDENT), lines([6, bg], [5, added], [3, bg]), 'the older has none');
-      assert.deepEqual(column(indexOf('src/new.mjs'), GUTTER + INDENT - 1), nothing, 'an indent');
-      assert.deepEqual(column(indexOf('README.md'), GUTTER), lines([11, muted], [3, bg]), 'unchanged: one bar in the place of two');
-      assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), GUTTER + 4 * INDENT - 1), nothing);
-      assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), GUTTER + 4 * INDENT), lines([11, muted], [3, bg]));
-      assert.deepEqual(column(indexOf('empty.txt'), GUTTER), nothing, 'an empty file has no bar');
+      const start = GUTTER.files;
+      assert.deepEqual(column(indexOf('grows.txt'), start), lines([5, removed], [1, bg], [5, added], [3, bg]), 'the older above the newer');
+      assert.deepEqual(column(indexOf('grows.txt'), start - 1), nothing, 'the room before all bars');
+      assert.deepEqual(column(indexOf('old.txt'), start), lines([5, removed], [9, bg]));
+      assert.deepEqual(column(indexOf('src/new.mjs'), start + INDENT), lines([6, bg], [5, added], [3, bg]), 'the older has none');
+      assert.deepEqual(column(indexOf('src/new.mjs'), start + INDENT - 1), nothing, 'an indent');
+      assert.deepEqual(column(indexOf('README.md'), start), lines([10, muted], [4, bg]), 'unchanged: one bar, exactly twice as high');
+      assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), start + 4 * INDENT - 1), nothing);
+      assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), start + 4 * INDENT), lines([10, muted], [4, bg]));
+      assert.deepEqual(column(indexOf('empty.txt'), start), nothing, 'an empty file has no bar');
 
       const empty = await rowPlace(page, indexOf('empty.txt'));
       await page.mouse.move(empty.x + 200, empty.y);
-      const marked = await readPixels(page, { x: box.x, y: box.y + indexOf('empty.txt') * step, width: 60, height: step });
-      const fg = theme === 'dark' ? 0xe8e8e8 : 0x1a1a1a;
-      const none = parseInt(bg.slice(1), 16);
-      assert.deepEqual([...marked.pixels.subarray(GUTTER - 1, GUTTER + 2)], [none, fg, none], 'a line marks its place');
+      await checkSquares(page, { files: { rows: [indexOf('empty.txt')], height: 11, pointed: indexOf('empty.txt') } }, 'without a bar');
+      const { right } = empty;
+      const row = await readPixels(page, { x: box.x + start, y: box.y + indexOf('empty.txt') * step, width: right - box.x - start, height: step });
+      assert.deepEqual([...new Set(row.pixels)], [parseInt(bg.slice(1), 16)], 'nothing but the square shows that it is pointed at');
     });
   }
+
+  test('the bar of a file that is the same is exactly twice as high as another one, at every height', async (t) => {
+    const { page, indexOf } = await openGardenComparison(shared, t);
+    await pickOption(page, 'liniowa');
+    const [same, changed] = ['README.md', 'grows.txt'].map(indexOf);
+    const { x } = await page.locator('.files').boundingBox();
+    // The lines of a row that are painted where its bars begin, as the lengths of their pieces.
+    const pieces = async (index) => {
+      const { top, height } = await page.locator('.file').nth(index).evaluate((row) => row.getBoundingClientRect().toJSON());
+      const { pixels } = await readPixels(page, { x: x + GUTTER.files, y: top, width: 1, height });
+      const found = [];
+      pixels.forEach((colour, line) => {
+        if (colour && pixels[line - 1] === colour) found[found.length - 1] += 1;
+        else if (colour) found.push(1);
+      });
+      return found;
+    };
+    for (const [key, height] of [['0', 6], ['-', 5], ['-', 4], ['-', 3], ['-', 2], ['0', 6], ['+', 7], ['+', 8]]) {
+      await page.keyboard.press(key);
+      assert.deepEqual([await pieces(changed), await pieces(same)], [[height - 1, height - 1], [2 * (height - 1)]], `${height} px`);
+    }
+    for (let i = 0; i < 22; i += 1) await page.keyboard.press('+');
+    assert.deepEqual([await pieces(changed), await pieces(same)], [[29, 29], [58]], '30 px');
+  });
 
   test('pointing with the mouse shows the full name, along the whole row', async (t) => {
     const { page, files, indexOf, problems } = await openGardenComparison(shared, t);
@@ -319,15 +344,16 @@ together('bars', () => {
     await page.waitForFunction((path) => document.querySelector('.pointed > :first-child').textContent.startsWith(path), files[110].path);
   });
 
-  test('the keyboard: one stop, arrows move and scroll', async (t) => {
-    const { mock, page, problems } = await shared.open(t);
+  for (const [view, step] of [['bars', SLOT], ['names', 24]]) test(`the keyboard: one stop, arrows move and scroll: ${view}`, async (t) => {
+    const { mock, page, problems } = await shared.open(t, { view, prepare: (server) => { server.failRefresh = true; } });
     const repo = mock.repos.get('landscape');
     await waitForFiles(page, repo.find(repo.head).subject);
     const { files } = repo.files(repo.head);
     const list = page.locator('.files');
+    const name = page.locator('.pointed > :first-child'); // with descriptions it is there, but hidden
     const check = async (index) => {
       assert.deepEqual(await pointedRows(page), [index]);
-      assert.ok((await pointedText(page)).startsWith(files[index].path), files[index].path);
+      assert.ok((await name.textContent()).startsWith(files[index].path), files[index].path);
       // A screen reader gets the same name, from the active option.
       const active = await list.evaluate((element) => {
         const option = document.getElementById(element.getAttribute('aria-activedescendant'));
@@ -335,19 +361,21 @@ together('bars', () => {
       });
       assert.ok(active.label.startsWith(`${files[index].path}, `));
       assert.deepEqual([active.role, active.inside, active.list], ['option', true, 'listbox']);
-      const seen = await list.evaluate((element, i) => i * 6 >= element.scrollTop && (i + 1) * 6 <= element.scrollTop + element.clientHeight, index);
+      const seen = await list.evaluate((element, [i, height]) => (
+        i * height >= element.scrollTop && (i + 1) * height <= element.scrollTop + element.clientHeight), [index, step]);
       assert.ok(seen, `row ${index} is in sight`);
     };
+    const leftAlone = async (message) => assert.deepEqual([await pointedRows(page), await name.textContent()], [[], ''], message);
     // The pointer rests over the list all the time and must not take over when the list scrolls.
-    const { x, y } = await rowPlace(page, 40);
+    const { x, y } = await rowPlace(page, 20);
     await page.mouse.move(x + 200, y);
     await pointAtNothing(page);
     await page.mouse.move(x + 200, y);
-    await check(40);
+    await check(20);
     assert.equal(await page.locator('.files, .files *').evaluateAll((all) => all.filter((element) => element.tabIndex >= 0).length), 1);
     await list.focus();
     await page.keyboard.press('ArrowDown');
-    await check(41);
+    await check(21);
     await page.keyboard.press('End');
     await page.waitForTimeout(150);
     await check(files.length - 1);
@@ -362,36 +390,36 @@ together('bars', () => {
     await check(0);
     await page.keyboard.press('PageDown');
     const jumped = (await pointedRows(page))[0];
-    assert.ok(jumped > 50);
+    assert.equal(jumped, Math.floor(await list.evaluate((element) => element.clientHeight) / step) - 1, 'a page less one row');
     await check(jumped);
     await page.keyboard.press('PageUp');
     await check(0);
     await page.mouse.move(x + 201, y);
-    await check(40);
+    await check(20);
     // The wheel gives the word back to the pointer, and so does a click; leaving clears the line at once.
     await page.keyboard.press('ArrowDown');
-    await check(41);
-    await page.mouse.wheel(0, 60);
-    await page.waitForFunction((label) => document.getElementById('pointed')?.ariaLabel.startsWith(label), files[50].path);
+    await check(21);
+    await page.mouse.wheel(0, 10 * step);
+    await page.waitForFunction((label) => document.getElementById('pointed')?.ariaLabel.startsWith(label), files[30].path);
     await page.keyboard.press('ArrowDown');
-    await check(51);
+    await check(31);
     await page.mouse.down();
     await page.mouse.up();
-    await check(50);
+    await check(30);
     await page.keyboard.press('ArrowDown');
     await pointAtNothing(page);
-    assert.equal(await pointedText(page), '');
+    await leftAlone('the pointer has left');
 
     // Without a file pointed at, the first arrow takes the first one in sight.
-    await list.evaluate((element) => { element.scrollTop = 1200; });
+    await list.evaluate((element, top) => { element.scrollTop = top; }, 200 * step);
     await page.keyboard.press('ArrowDown');
     await check(200);
-    // The choice of a scale keeps the file, another list does not.
+    // Together with the focus, the file is left.
     await pickOption(page, 'liniowa');
-    await check(200);
+    await leftAlone('the focus is somewhere else');
     await page.locator('.repos').getByText('garden').click();
     await waitForFiles(page, 'Hostile');
-    assert.equal(await pointedText(page), '');
+    await leftAlone('another list');
     assert.deepEqual(problems, []);
   });
 
@@ -418,33 +446,42 @@ together('bars', () => {
     assert.match(await pointedText(page), /^README\.md/, 'a touch after the keyboard');
   });
 
-  test('the view is chosen in the header and remembered', async (t) => {
+  test('descriptions are switched on and off in the header, and that is remembered', async (t) => {
     const { mock, page, problems } = await shared.open(t);
     const repo = mock.repos.get('landscape');
     await waitForFiles(page, repo.find(repo.head).subject);
     const { files } = repo.files(repo.head);
     const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
-    assert.deepEqual(await picked(), ['paski', 'foldery', 'log₂']);
+    assert.deepEqual(await picked(), ['nie', 'foldery', 'log₂']);
     assert.match(await page.locator('.options').innerText(),
-      /widok:\s+paski\s+nazwy\s+kolejność:\s+foldery\s+największe\s+często zmieniane\s+skala:\s+log₂\s+liniowa/);
-    await page.locator('.files').evaluate((list) => { list.scrollTop = 6 * 500; });
-    await pickOption(page, 'nazwy');
-    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'log₂']);
+      /opisy:\s+tak\s+nie\s+kolejność:\s+foldery\s+największe\s+często zmieniane\s+skala:\s+log₂\s+liniowa/);
+    const list = page.locator('.files');
+    await list.evaluate((element) => { element.scrollTop = 6 * 500; });
+    await pickView(page, 'names');
+    assert.deepEqual(await picked(), ['tak', 'foldery', 'log₂']);
     assert.equal(await page.locator('.name').count(), files.length);
-    assert.equal(await page.locator('.files').evaluate((list) => list.scrollTop), 24 * 500, 'the same files stay in sight');
+    assert.equal(await list.evaluate((element) => element.scrollTop), 24 * 500, 'the same files stay in sight');
     assert.equal(await page.locator('.pointed').isVisible(), false);
-    assert.equal(await page.locator('.files').getAttribute('role'), null);
     await page.locator('.file').nth(502).hover();
-    assert.deepEqual(await pointedRows(page), [502], 'a name is pointed at too, for the versions that changed the file');
-    assert.equal(await page.locator('.files').getAttribute('aria-activedescendant'), null);
+    assert.deepEqual(await pointedRows(page), [502], 'a name is pointed at too');
+    // For a screen reader both views are the same.
+    assert.deepEqual(await list.evaluate((element) => [element.role, element.ariaMultiSelectable, element.ariaLabel, element.getAttribute('aria-activedescendant')]),
+      ['listbox', 'true', 'pliki', 'pointed']);
+    const remembered = () => page.evaluate(() => localStorage.getItem('git-visualisations.view'));
+    assert.equal(await remembered(), 'names');
     await page.reload();
     await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'log₂']);
-    await pickOption(page, 'paski');
-    await page.evaluate(() => localStorage.setItem('git-visualisations.view', 'toString'));
-    await page.reload();
-    await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['paski', 'foldery', 'log₂']);
+    assert.deepEqual(await picked(), ['tak', 'foldery', 'log₂']);
+    assert.equal(await page.locator('.name').count(), files.length);
+    await pickView(page, 'bars');
+    assert.equal(await remembered(), 'bars');
+    // What was remembered when the switch still had the names of the views is understood, anything else is not.
+    for (const [saved, expected] of [['names', 'tak'], ['bars', 'nie'], ['toString', 'nie'], ['tak', 'nie']]) {
+      await page.evaluate((value) => localStorage.setItem('git-visualisations.view', value), saved);
+      await page.reload();
+      await waitForFiles(page, /./);
+      assert.deepEqual(await picked(), [expected, 'foldery', 'log₂'], saved);
+    }
     assert.deepEqual(problems, []);
   });
 
@@ -457,7 +494,7 @@ together('bars', () => {
     const expected = [['.txt', accent], ['.mjs', ext2], ['.css', ext3], ['.html', ext4], ['.json', ext5], ['pozostałe', muted]]
       .map(([name, colour]) => [name, rgb('#e8e8e8'), rgb(colour)]);
     assert.deepEqual(await legend(), expected);
-    await pickOption(page, 'nazwy');
+    await pickView(page, 'names');
     assert.deepEqual(await legend(), expected);
   });
 

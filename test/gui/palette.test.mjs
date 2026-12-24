@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, openGardenComparison, pickOption, pointAtNothing, readPixels, rowPlace, setUp, together, THEMES, versions, waitForFiles,
-  WIDTHS,
+  checkSquares, GUTTER, openGarden, openGardenComparison, pickView, pointAtNothing, readPixels, rowPlace, setUp, together, THEMES,
+  versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -63,14 +63,14 @@ together('palette', () => {
         await check('a version pointed at', [bg, fg, ...extensions], palette[theme]);
         await page.locator('.file').nth(20).hover();
         await check('a file pointed at', [bg, fg, ...extensions], palette[theme]);
-        await pickOption(page, 'nazwy');
+        await pickView(page, 'names');
         await check('names', [bg, ...extensions], palette[theme]);
 
         await versions(page).nth(250).locator('.check').click();
         await waitForFiles(page, '→');
         await page.keyboard.press('ArrowDown'); // focus on a row
         await check('comparison, names', [bg, fg, muted, added, removed], palette[theme]);
-        await pickOption(page, 'paski');
+        await pickView(page, 'bars');
         await check('comparison', [bg, muted, added, removed], palette[theme]);
 
         // The settings also show the colours of the other theme, in their swatches.
@@ -96,16 +96,16 @@ together('palette', () => {
           assert.deepEqual(colours.filter((colour) => !palette[theme].includes(colour)), [], state);
           for (const colour of expected) assert.ok(colours.includes(colour), `${state}: ${colour} is missing`);
         };
+        const parts = () => page.locator('.file').evaluateAll((rows) => rows.map((row) => (
+          [...row.querySelectorAll('.part')].flatMap((part) => ['', '::after'].map((box) => getComputedStyle(part, box).backgroundColor)))));
+        const before = await parts();
         // Eleven files, one with a very long name: the field scrolls both ways.
         await page.locator('.file').evaluateAll((rows) => rows.slice(0, 11).forEach((row) => row.click()));
         const field = page.locator('.selection textarea');
         assert.ok(await field.evaluate((area) => area.scrollWidth > area.clientWidth && area.scrollHeight > area.clientHeight));
         await check('bars', [bg, fg, muted]);
-        const parts = () => page.locator('.file').evaluateAll((rows) => rows.map((row) => (
-          [...row.querySelectorAll('.part')].flatMap((part) => ['', '::after'].map((box) => getComputedStyle(part, box).backgroundColor)))));
-        (await parts()).forEach(([colour], index) => {
-          if (files[index].size !== null) assert.equal(colour === rgb(fg), index < 11, files[index].path);
-        });
+        assert.deepEqual(await parts(), before, 'picked files keep the colours of their bars');
+        assert.equal(before.flat().length, 2 * files.filter(({ size }) => size !== null).length);
 
         const style = await field.evaluate((area) => {
           const { color, backgroundColor, fontFamily } = getComputedStyle(area);
@@ -120,39 +120,28 @@ together('palette', () => {
         await page.locator('.selection button').first().focus();
         await page.keyboard.press('Tab');
         await check('a button with the focus', [bg, fg, muted, accent]);
-        await pickOption(page, 'nazwy');
+        await pickView(page, 'names');
         await check('names', [bg, fg, muted]);
-        (await parts()).forEach((colours, index) => {
-          for (const colour of colours) assert.equal(colour === rgb(fg), index < 11, `${files[index].path}: the frame and its right wall`);
-        });
+        assert.deepEqual(await parts(), before, 'and of their frames with the right wall');
       });
     }
 
     test(`picked rows on the screen: ${theme}`, async (t) => {
       const { page, files, indexOf } = await openGardenComparison(shared, t, { theme });
-      const names = ['grows.txt', 'empty.txt', 'README.md']; // a difference, no bar, no change
-      for (const name of names) {
-        const { x, y } = await rowPlace(page, indexOf(name));
-        await page.mouse.click(x + 300, y);
-      }
-      await pointAtNothing(page);
       const { x, y } = await page.locator('.files').boundingBox();
       const step = 14;
-      const { width, pixels } = await readPixels(page, { x, y, width: 1000, height: files.length * step });
-      const [bg, fg, muted] = DEFAULTS[theme];
-      const row = (name, line) => Array.from({ length: 1000 }, (_, column) => `#${pixels[(indexOf(name) * step + line) * width + column].toString(16).padStart(6, '0')}`);
-      const room = (colour) => Array(16).fill(colour); // before all bars
-      const lead = room(muted); // a line leads to the picked file from the left edge, to the middle of its first bar
-      assert.deepEqual(row('empty.txt', 5).slice(0, 20), [...lead, fg, bg, bg, bg], 'a line stands for a file without a bar');
-      assert.deepEqual(row('README.md', 5).slice(0, 20), [...lead, fg, fg, fg, fg]);
-      assert.deepEqual(row('grows.txt', 2).slice(0, 20), [...lead, fg, fg, fg, fg]);
-      for (const [name, line, colour] of [['empty.txt', 2, bg], ['README.md', 2, fg], ['README.md', 10, fg], ['grows.txt', 5, bg], ['grows.txt', 6, fg]]) {
-        assert.deepEqual(row(name, line).slice(0, 20), [...room(bg), fg, ...Array(3).fill(colour)], `${name}, line ${line}`);
+      const bars = async () => {
+        await pointAtNothing(page);
+        return Buffer.from((await readPixels(page, { x: x + GUTTER.files, y, width: 1000, height: files.length * step })).pixels.buffer);
+      };
+      const before = await bars();
+      const picked = ['grows.txt', 'empty.txt', 'README.md'].map(indexOf); // a difference, no bar, no change
+      for (const index of picked) {
+        const place = await rowPlace(page, index);
+        await page.mouse.click(place.x + 300, place.y);
       }
-      const parts = await page.locator('.file').nth(indexOf('grows.txt')).locator('.part').count();
-      assert.equal(parts, 2);
-      for (const line of [2, 8]) assert.deepEqual([...new Set(row('grows.txt', line).slice(16))].sort(), [bg, fg].sort(), 'both bars have the colour of texts');
-      for (const line of [2, 5, 8]) assert.ok(!row('shrinks.txt', line).some((colour) => [fg, muted].includes(colour)), 'others keep their colours');
+      assert.ok(before.equals(await bars()), 'bars keep their colours, and there is nothing around them');
+      await checkSquares(page, { files: { rows: files.map((_, index) => index), height: 11, picked } });
     });
 
     test(`the password form keeps to the palette: ${theme}`, async (t) => {

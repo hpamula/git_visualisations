@@ -1,14 +1,14 @@
-// The view with names: frames around them, from the left edge.
+// The view with descriptions: frames around the names of files, all from the same place.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  comparison, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pointAtNothing, readPixels, SCALES, setUp,
+  comparison, GUTTER, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pointAtNothing, readPixels, SCALES, setUp,
   together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
 const EPSILON = 0.04; // px: the browser keeps lengths in 1/64 px
-const GUTTER = 16; // px before all frames, for the line that leads to a picked one
+const START = GUTTER.files; // px before all frames
 const SLOT = 24; // px from one frame to the next
 
 // The geometry of every file row, relative to the left edge of the view. Groups out of sight are drawn
@@ -72,7 +72,7 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
   assert.ok(steady, 'groups out of sight take exactly their place');
   assert.equal(rows.length, files.length);
   const max = Math.max(...files.flatMap(expectedParts).map(({ size }) => size));
-  const length = (size) => SCALES[scale](size, max) * (width - GUTTER);
+  const length = (size) => SCALES[scale](size, max) * (width - START);
   let full = 0;
   let thin = 0;
 
@@ -82,7 +82,7 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
     assert.equal(row.height, step, 'equal heights, with the 4 px below the frames');
     assert.equal(row.y, rows[0].y + index * step, 'no gaps between rows');
     assert.equal(row.rowLeft, 0);
-    const nameLeft = GUTTER + 6 + (file.path.split('/').length - 1) * 16;
+    const nameLeft = START + 6 + (file.path.split('/').length - 1) * 16;
     assert.equal(row.nameLeft, nameLeft, 'indent');
     assert.deepEqual([row.nameTop, row.nameHeight], [1, 18], 'the name is inside the first frame, between the walls');
 
@@ -93,7 +93,7 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
     assert.deepEqual(row.parts.map((part) => part.role), expected.map((part) => part.role), file.path);
     row.parts.forEach((part, i) => {
       const { size, at, span } = expected[i];
-      assert.equal(part.left, GUTTER, 'frames start at the left edge');
+      assert.equal(part.left, START, 'frames start after the squares');
       near(part.width, length(size), `${file.path} length`);
       assert.deepEqual([part.top, part.height], [at * SLOT, span * SLOT - 4], 'equal frames, 4 px apart');
       if (part.width > 0 && part.width < 1) thin += 1;
@@ -206,7 +206,7 @@ together('layout', () => {
     assert.equal(rows.length, files.length);
     const rowOf = (path) => rows[files.findIndex((file) => file.path === path)];
     const framesOf = (path) => rowOf(path).parts.map(({ role, width: length, top }) => (
-      [role, Math.round((length / (width - GUTTER)) * 16384), top])); // the length again as a size
+      [role, Math.round((length / (width - START)) * 16384), top])); // the length again as a size
     assert.deepEqual(framesOf('grows.txt'), [['removed', 1024, 0], ['added', 4096, SLOT]]);
     assert.deepEqual(framesOf('shrinks.txt'), [['removed', 8192, 0], ['added', 1024, SLOT]]);
     assert.deepEqual(framesOf('rewritten.txt'), [['removed', 2048, 0], ['added', 2048, SLOT]], 'other contents of the same size');
@@ -232,20 +232,20 @@ together('layout', () => {
     await waitForFiles(page, /./);
     const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
     const list = page.locator('.files');
-    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'log₂']);
+    assert.deepEqual(await picked(), ['tak', 'foldery', 'log₂']);
     await list.evaluate((element) => { element.scrollTop = 4000; });
     await pickOption(page, 'liniowa');
     assert.equal(await list.evaluate((element) => element.scrollTop), 4000, 'the place stays');
     await page.reload();
     await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'liniowa']);
+    assert.deepEqual(await picked(), ['tak', 'foldery', 'liniowa']);
     await versions(page).nth(2).locator('.check').click();
     await waitForFiles(page, '→');
-    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'foldery', 'liniowa']);
+    assert.deepEqual(await picked(), ['różnice', 'tak', 'foldery', 'liniowa']);
     await page.evaluate(() => localStorage.setItem('git-visualisations.scale', 'constructor'));
     await page.reload();
     await waitForFiles(page, '→');
-    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'foldery', 'log₂']);
+    assert.deepEqual(await picked(), ['różnice', 'tak', 'foldery', 'log₂']);
     assert.deepEqual(problems, []);
   });
 
@@ -270,15 +270,15 @@ together('layout', () => {
     }), [
       ...sizes.map((width) => ({
         frames: [{ width, role: 'removed', at: 0, span: 1 }, { width, role: 'added', at: 1, span: 1 }],
-        nameLeft: GUTTER + (width === sizes.at(-1) ? 30 : 100), // crosses the last one
+        nameLeft: START + (width === sizes.at(-1) ? 30 : 100), // crosses the last one
       })),
-      { frames: [{ width: both, role: 'muted', at: 0, span: 2 }], nameLeft: GUTTER + 100 },
+      { frames: [{ width: both, role: 'muted', at: 0, span: 2 }], nameLeft: START + 100 },
     ]);
     const box = await page.locator('.files').boundingBox();
     const step = 2 * SLOT;
     const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 90, height: (sizes.length + 1) * step });
-    const columns = Array.from({ length: 90 - GUTTER }, (_, x) => x);
-    const painted = (colour, index, y) => columns.filter((x) => pixels[(index * step + y) * width + GUTTER + x] === colour);
+    const columns = Array.from({ length: 90 - START }, (_, x) => x);
+    const painted = (colour, index, y) => columns.filter((x) => pixels[(index * step + y) * width + START + x] === colour);
     sizes.forEach((size, index) => {
       const end = Math.round(size);
       const whole = columns.slice(0, end);

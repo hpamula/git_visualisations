@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { selectedShas, setUp, subjectOf, title, together, versions, waitForFiles } from './browser.mjs';
+import { checkSquares, selectedShas, setUp, subjectOf, title, together, versions, waitForFiles } from './browser.mjs';
 
 const shared = setUp();
 const shasOf = (mock, id) => mock.repos.get(id).versions().versions.map((version) => version.sha);
@@ -9,20 +9,25 @@ const refreshed = (page) => page.locator('.refresh span').filter({ hasText: /^st
 const returnToTab = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const isRefresh = (request) => request.endsWith('/refresh');
 
-// A row of a version that is only a bar is too low for a frame. The dot and the bar, if the size is known, have
-// the colour of texts instead, and the header has the name.
-async function checkFocusedBar(page, { hasBar }) {
-  const { bars, dot, name, subject } = await page.evaluate(() => {
-    const row = document.activeElement;
+// The lists have no frame around what has the focus: the second square of the row is lit instead, and its bar is white.
+async function checkPlaceOfFocus(page, view) {
+  const { kind, index, isPicked, isInSight, outlines, bars } = await page.evaluate(() => {
+    const element = document.activeElement;
+    const list = element.closest('.files, .versions');
+    const row = element === list ? document.getElementById('pointed') : element;
+    const [box, view] = [row, list].map((one) => one.getBoundingClientRect());
     return {
+      kind: list.classList[0],
+      index: [...list.querySelectorAll('.file, .version')].indexOf(row),
+      isPicked: row.ariaSelected === 'true',
+      isInSight: box.top >= view.top && box.bottom <= view.bottom,
+      outlines: [element, list, row].map((one) => getComputedStyle(one).outlineStyle),
       bars: [...row.querySelectorAll('.part')].map((part) => getComputedStyle(part).backgroundColor),
-      dot: getComputedStyle(row.querySelector('.check'), '::before').backgroundColor,
-      name: document.querySelector('.pointed > :first-child').textContent,
-      subject: row.querySelector('.subject').textContent,
     };
   });
-  assert.deepEqual({ bars, dot }, { bars: hasBar ? ['rgb(232, 232, 232)'] : [], dot: 'rgb(232, 232, 232)' });
-  assert.ok(name.startsWith(`${subject}  `), name);
+  assert.deepEqual([isInSight, outlines, new Set(bars)], [true, Array(3).fill('none'), new Set(bars.length ? ['rgb(232, 232, 232)'] : [])], kind);
+  const height = view === 'bars' ? 5 : { files: 'a file with a name', versions: 'a version with a name' }[kind];
+  await checkSquares(page, { [kind]: { rows: [index], height, picked: isPicked ? [index] : [], pointed: index } }, 'the focus');
 }
 
 together('behaviour', () => {
@@ -149,7 +154,7 @@ together('behaviour', () => {
       });
       if (kind.startsWith('BODY')) break;
       seen.add(kind.trim().replace(/ (aimed|touched)/g, ''));
-      if (view === 'bars' && kind.startsWith('DIV  version')) await checkFocusedBar(page, { hasBar: false });
+      if (/^DIV {2}(version|files)/.test(kind)) await checkPlaceOfFocus(page, view);
       else assert.match(outline, /rgb\(77, 163, 255\) solid 2px/, kind);
     }
     for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', `DIV  files ${view}`, 'TEXTAREA textarea mono']) {
@@ -209,8 +214,7 @@ together('behaviour', () => {
     for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) await page.keyboard.press(key);
     assert.equal(await focused(), shas[2]);
     assert.deepEqual(await selectedShas(page), [shas[0]], 'moving does not pick');
-    if (view === 'bars') await checkFocusedBar(page, { hasBar: true });
-    else assert.match(await page.evaluate(() => getComputedStyle(document.activeElement).outline), /rgb\(77, 163, 255\) solid 2px/);
+    await checkPlaceOfFocus(page, view);
 
     await page.keyboard.press('Space');
     assert.deepEqual(await selectedShas(page), [shas[0], shas[2]]);
