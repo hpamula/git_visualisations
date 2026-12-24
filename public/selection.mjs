@@ -1,12 +1,15 @@
-// The files picked by clicking: one text with a line per file, in the order of picking, easy to copy.
+// The files picked by clicking: one text with a line per file, in the order of the list, easy to copy.
 import { button, el } from './dom.mjs';
 import { lineOf } from './rows.mjs';
 import { strings } from './strings.mjs';
 
 const MAX_LINES = 8; // more of them scroll
 
-export function createSelection(onClear) {
+// `onLine` gets the path of the file whose line is clicked.
+export function createSelection(onClear, onLine) {
   const paths = new Set();
+  let shown = []; // paths, one per line
+  let added = null; // the path picked last, until its line is in sight
   const count = el('span');
   const status = el('span', { role: 'status' });
   const text = el('textarea', {
@@ -15,6 +18,11 @@ export function createSelection(onClear) {
   const element = el('div', { class: 'selection', hidden: '' },
     el('div', { class: 'facts' }, count, button(strings.copy, copy), button(strings.clear, dismiss), status),
     text);
+
+  text.addEventListener('click', () => {
+    if (text.selectionStart !== text.selectionEnd) return; // a part was marked, to be copied
+    onLine(shown[text.value.slice(0, text.selectionStart).split('\n').length - 1]);
+  });
 
   function dismiss() {
     if (!paths.size) return;
@@ -39,21 +47,31 @@ export function createSelection(onClear) {
   return {
     element,
     has: (path) => paths.has(path),
-    toggle(path) { if (!paths.delete(path)) paths.add(path); },
+    toggle(path) {
+      added = null;
+      if (paths.delete(path)) return;
+      paths.add(path);
+      added = path;
+    },
     clear: () => paths.clear(),
     dismiss,
 
-    // `files` are all files of what is shown; a picked one may be missing among them.
+    // `files` are all files of what is shown, in the order of the list; picked ones missing there go last.
     show(files) {
       element.hidden = !paths.size;
-      const byPath = new Map(files.filter((file) => paths.has(file.path)).map((file) => [file.path, file]));
-      const lines = [...paths].map((path) => lineOf(byPath.get(path) ?? { path, missing: true }));
-      const isLonger = lines.length > text.value.split('\n').length;
+      const present = files.filter((file) => paths.has(file.path));
+      const missing = paths.difference(new Set(present.map((file) => file.path)));
+      const picked = [...present, ...[...missing].sort().map((path) => ({ path, missing: true }))];
+      shown = picked.map((file) => file.path);
+      const { scrollTop } = text;
       status.textContent = '';
       count.textContent = strings.selected(paths.size);
-      text.rows = Math.min(lines.length, MAX_LINES);
-      text.value = lines.join('\n');
-      if (isLonger) text.scrollTop = text.scrollHeight;
+      text.rows = Math.min(picked.length, MAX_LINES);
+      text.value = picked.map(lineOf).join('\n');
+      const line = shown.indexOf(added);
+      added = null;
+      const height = text.scrollHeight / picked.length;
+      text.scrollTop = line < 0 ? scrollTop : (line + 0.5) * height - text.clientHeight / 2;
     },
   };
 }

@@ -698,6 +698,10 @@ header {
   background-color: var(--muted);
 }
 
+.names #pointed.picked::after {
+  margin-top: 10px;
+}
+
 /* Around a name, a bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would
    not let it be narrower than 2 px; under 2 px the hole disappears. */
 .part {

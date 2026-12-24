@@ -111,7 +111,7 @@ export function createView(element, onDisplay) {
     const hadFocus = selection.element.contains(document.activeElement);
     showSelection();
     if (hadFocus) list.focus({ preventScroll: true }); // the field is gone
-  });
+  }, (path) => showInTheMiddle(files.findIndex((file) => file.path === path)));
 
   function showSelection() {
     files.forEach((file, index) => {
@@ -119,7 +119,15 @@ export function createView(element, onDisplay) {
       rows[index].classList.toggle('picked', isPicked);
       if (list.dataset.view === 'bars') rows[index].setAttribute('aria-selected', String(isPicked));
     });
-    selection.show(shown.files);
+    selection.show(orders[orderChoice.value()](shown.files));
+  }
+
+  // The file may not be in the list: when it did not change, or is not in this version.
+  function showInTheMiddle(index) {
+    if (index < 0) return;
+    const height = ROW[list.dataset.view];
+    list.scrollTop = (index + 0.5) * height - list.clientHeight / 2;
+    point(index);
   }
 
   function pick(index) {
