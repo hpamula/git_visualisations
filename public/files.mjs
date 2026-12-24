@@ -1,5 +1,5 @@
 // The main view: a header, and the list of files in one of two views, in one of two scales.
-import { choice, el, visible } from './dom.mjs';
+import { choice, el, followPresses, visible } from './dom.mjs';
 import { EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
 import { largest, orders, parts, scales, unit } from './scale.mjs';
@@ -106,7 +106,9 @@ export function createView(element, onDisplay) {
 
   function showName(version = null) {
     const file = files[pointed];
-    pointedName.replaceChildren(...(version ? [version.subject, el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
+    pointedName.className = version ? 'one-line' : '';
+    pointedName.replaceChildren(...(version
+      ? [el('span', { class: 'subject' }, version.subject), el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
       : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${sizeText(file)}`)] : []));
   }
 
@@ -153,16 +155,13 @@ export function createView(element, onDisplay) {
     showSelection();
   }
 
-  let pressed = null; // the last pointerdown
-  const isDragged = (event) => pressed && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 3;
+  const { isDragged, targetOf } = followPresses(list);
   const setSpare = (height) => list.style.setProperty('padding-bottom', `${height}px`);
 
   list.addEventListener('click', (event) => {
     if (isDragged(event) && !getSelection().isCollapsed) return; // a part of a name was marked, to be copied
     const { scrollTop } = list;
-    // The button may go up on the next row: a click means the row where it went down.
-    const target = pressed && !isDragged(event) ? pressed.target : event.target;
-    const index = rows.indexOf(target.closest('.file'));
+    const index = rows.indexOf(targetOf(event).closest('.file'));
     pick(index);
     // At the end of the list, a smaller field would move the rows down under the pointer. Until the pointer
     // leaves, its room stays empty instead.
@@ -174,7 +173,10 @@ export function createView(element, onDisplay) {
     if (index >= 0 && selection.has(files[index].path)) reveal(index); // the field may have covered it
   });
 
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') selection.dismiss(); });
+  // The same as the button in the field, so only when that is on the screen.
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && selection.element.checkVisibility()) selection.dismiss();
+  });
 
   function toTop() {
     list.scrollTo(0, 0);
@@ -234,7 +236,6 @@ export function createView(element, onDisplay) {
     byKeys = false;
   });
   list.addEventListener('pointerdown', (event) => {
-    pressed = event;
     byKeys = false;
     pointAt(event);
   });

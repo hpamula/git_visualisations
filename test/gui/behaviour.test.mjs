@@ -9,6 +9,22 @@ const refreshed = (page) => page.locator('.refresh span').filter({ hasText: /^st
 const returnToTab = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const isRefresh = (request) => request.endsWith('/refresh');
 
+// A row of a version that is only a bar is too low for a frame. The dot and the bar, if the size is known, have
+// the colour of texts instead, and the header has the name.
+async function checkFocusedBar(page, { hasBar }) {
+  const { bars, dot, name, subject } = await page.evaluate(() => {
+    const row = document.activeElement;
+    return {
+      bars: [...row.querySelectorAll('.part')].map((part) => getComputedStyle(part).backgroundColor),
+      dot: getComputedStyle(row.querySelector('.check'), '::before').backgroundColor,
+      name: document.querySelector('.pointed > :first-child').textContent,
+      subject: row.querySelector('.subject').textContent,
+    };
+  });
+  assert.deepEqual({ bars, dot }, { bars: hasBar ? ['rgb(232, 232, 232)'] : [], dot: 'rgb(232, 232, 232)' });
+  assert.ok(name.startsWith(`${subject}  `), name);
+}
+
 together('behaviour', () => {
   test('password: asked for in the page, wrong, right, too many attempts', async (t) => {
     const { mock, page, problems } = await shared.open(t, { logIn: false });
@@ -51,6 +67,7 @@ together('behaviour', () => {
 
   test('the newest version is the tip of the default branch, not the first of the list', async (t) => {
     const { mock, page } = await shared.open(t, {
+      view: 'names',
       address: '#repo=garden',
       prepare: ({ repos }) => repos.get('garden').commit('Newer aside', { 'x.txt': 1 }, { branch: 'aside' }),
     });
@@ -115,8 +132,8 @@ together('behaviour', () => {
     assert.equal(await page.locator('.file').count(), 15);
   });
 
-  test('focus is visible on everything reached with Tab', async (t) => {
-    const { page } = await shared.open(t, { address: '#repo=garden' });
+  for (const view of ['bars', 'names']) test(`focus is visible on everything reached with Tab: ${view}`, async (t) => {
+    const { page } = await shared.open(t, { view, address: '#repo=garden' });
     await waitForFiles(page, 'Hostile');
     await page.getByText('kolory', { exact: true }).click();
     await page.locator('.swatch').first().click();
@@ -130,10 +147,11 @@ together('behaviour', () => {
         return { kind: `${element.tagName} ${element.type ?? ''} ${element.className}`, outline: getComputedStyle(element).outline };
       });
       if (kind.startsWith('BODY')) break;
-      seen.add(kind.trim());
-      assert.match(outline, /rgb\(77, 163, 255\) solid 2px/, kind);
+      seen.add(kind.trim().replace(' aimed', ''));
+      if (view === 'bars' && kind.startsWith('DIV  version')) await checkFocusedBar(page, { hasBar: false });
+      else assert.match(outline, /rgb\(77, 163, 255\) solid 2px/, kind);
     }
-    for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', 'DIV  files bars', 'TEXTAREA textarea mono']) {
+    for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', `DIV  files ${view}`, 'TEXTAREA textarea mono']) {
       assert.ok(seen.has(kind), `${kind} is reachable: ${[...seen]}`);
     }
   });
@@ -179,8 +197,8 @@ together('behaviour', () => {
     await pickedNow(1, 6);
   });
 
-  test('picking with the keyboard', async (t) => {
-    const { mock, page } = await shared.open(t);
+  for (const view of ['bars', 'names']) test(`picking with the keyboard: ${view}`, async (t) => {
+    const { mock, page } = await shared.open(t, { view });
     const shas = shasOf(mock, 'landscape');
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
     await page.getByText('odśwież', { exact: true }).focus();
@@ -190,8 +208,8 @@ together('behaviour', () => {
     for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) await page.keyboard.press(key);
     assert.equal(await focused(), shas[2]);
     assert.deepEqual(await selectedShas(page), [shas[0]], 'moving does not pick');
-    const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outline);
-    assert.match(outline, /rgb\(77, 163, 255\) solid 2px/);
+    if (view === 'bars') await checkFocusedBar(page, { hasBar: true });
+    else assert.match(await page.evaluate(() => getComputedStyle(document.activeElement).outline), /rgb\(77, 163, 255\) solid 2px/);
 
     await page.keyboard.press('Space');
     assert.deepEqual(await selectedShas(page), [shas[0], shas[2]]);
@@ -242,14 +260,16 @@ together('behaviour', () => {
     assert.equal(await versions(page).first().getAttribute('aria-selected'), 'true');
   });
 
-  test('refreshing keeps the choice and the place in the list', async (t) => {
-    const { mock, page } = await shared.open(t);
+  // The version is far enough to scroll to it: 60 names are as good as 600 bars.
+  for (const [view, index] of [['bars', 600], ['names', 60]]) test(`refreshing keeps the choice and the place in the list: ${view}`, async (t) => {
+    const { mock, page } = await shared.open(t, { view });
     const repo = mock.repos.get('landscape');
     await waitForFiles(page, subjectOf(mock, 'landscape', repo.head));
     await refreshed(page);
-    const chosen = shasOf(mock, 'landscape')[60];
+    const chosen = shasOf(mock, 'landscape')[index];
     const row = page.locator(`[data-sha="${chosen}"]`);
     await row.click();
+    assert.ok(await page.locator('.versions').evaluate((list) => list.scrollTop) > 1000);
     await page.locator('.files').evaluate((list) => { list.scrollTop = 3000; });
     const place = () => row.evaluate((element) => element.getBoundingClientRect().top);
     const before = await place();
@@ -446,9 +466,15 @@ together('behaviour', () => {
     await page.locator('.swatch').first().click();
     await page.locator('.file').first().click();
     await page.locator('.selection').getByText('kopiuj', { exact: true }).click();
-    assert.equal(await page.locator('body [title], select, dialog, [popover], input[type=color], body [style*=url]').count(), 0);
-    const positioned = await page.evaluate(() => [...document.querySelectorAll('body *')]
-      .filter((element) => getComputedStyle(element).position === 'fixed' || getComputedStyle(element).animationName !== 'none').length);
-    assert.equal(positioned, 0);
+    const check = async () => {
+      assert.equal(await page.locator('body [title], select, dialog, [popover], input[type=color], body [style*=url]').count(), 0);
+      const positioned = await page.evaluate(() => [...document.querySelectorAll('body *')]
+        .filter((element) => getComputedStyle(element).position === 'fixed' || getComputedStyle(element).animationName !== 'none').length);
+      assert.equal(positioned, 0);
+    };
+    await check();
+    await page.getByText('skróty', { exact: true }).click();
+    await versions(page).nth(3).hover();
+    await check();
   });
 });

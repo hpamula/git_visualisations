@@ -86,6 +86,31 @@ class FakeRepo {
     return tree;
   }
 
+  // Of every version, null when the size of some file is unknown. In one go, as there are thousands of them.
+  sizes() {
+    const lastChild = new Map(this.commits.map(({ sha, parent }) => [parent, sha]));
+    const states = new Map(); // sha -> { tree: path -> size, bytes, unknown }
+    const sizes = this.commits.map((commit) => {
+      const before = states.get(commit.parent) ?? { tree: new Map(), bytes: 0, unknown: 0 };
+      // The last child may go on with the tree of its parent, the others need their own.
+      const state = { ...before, tree: lastChild.get(commit.parent) === commit.sha ? before.tree : new Map(before.tree) };
+      const count = (size, sign) => {
+        if (size === null) state.unknown += sign;
+        else state.bytes += sign * size;
+      };
+      for (const [path, size] of Object.entries(commit.changes)) {
+        if (state.tree.has(path)) count(state.tree.get(path), -1);
+        state.tree.delete(path);
+        if (size === null) continue;
+        state.tree.set(path, commit.unknown.includes(path) ? null : size);
+        count(state.tree.get(path), 1);
+      }
+      states.set(commit.sha, state);
+      return { sha: commit.sha, size: state.unknown ? null : state.bytes };
+    });
+    return { sizes };
+  }
+
   files(sha) {
     const tree = this.tree(sha);
     const files = [...tree.keys()].sort(comparePaths).map((path) => ({ path, size: tree.get(path).size }));
@@ -237,6 +262,7 @@ export async function startMock({ port = 0, password = randomBytes(24).toString(
     if (!repo || !shas.every((sha) => repo.find(sha))) return fail(404, 'not_found');
     if (method === 'POST' && action === 'refresh') return mock.failRefresh ? fail(502, 'fetch_failed') : { body: repo.refresh() };
     if (action === 'versions') return { body: repo.versions() };
+    if (action === 'sizes' && !shas.length) return { body: repo.sizes() };
     if (action === 'files' && shas.length === 1) return { body: repo.files(...shas) };
     if (action === 'compare' && shas.length === 2) return { body: repo.compare(...shas) };
     return fail(404, 'not_found');

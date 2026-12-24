@@ -3,14 +3,14 @@ import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { hexToHsl, hslToHex, parseHex } from '../../public/colors.mjs';
 import { visible, visiblePath } from '../../public/dom.mjs';
-import { largest, parts, scales, unit } from '../../public/scale.mjs';
+import { largest, orders, parts, scales, unit } from '../../public/scale.mjs';
 import { errorText, formatDate, formatSize, sizeText, strings } from '../../public/strings.mjs';
 import { pick } from '../../public/versions.mjs';
-import { comparePaths } from '../support/mock-server.mjs';
+import { comparePaths, startMock } from '../support/mock-server.mjs';
 
-test('sizes use B, KB and MB with a comma', () => {
+test('sizes use B, KB and MB with a dot', () => {
   assert.deepEqual([0, 1023, 1024, 1536, 1024 ** 2 - 1, 1024 ** 2, 17 * 1024 ** 2].map(formatSize),
-    ['0 B', '1023 B', '1,0 KB', '1,5 KB', '1,0 MB', '1,0 MB', '17,0 MB']);
+    ['0 B', '1023 B', '1.0 KB', '1.5 KB', '1.0 MB', '1.0 MB', '17.0 MB']);
   assert.equal(formatDate(new Date(2026, 0, 5, 7, 3)), '05.01.2026 07:03');
   assert.equal(formatDate(new Date(99999999999999 * 1000)), 'data nieznana');
 });
@@ -53,6 +53,47 @@ test('the bar of a file in one version and in a comparison', () => {
   assert.equal(largest([{ status: 'changed', fromSize: 20, toSize: 3 }]), 20);
 });
 
+test('files by size: the longest bar first, equal ones as they were, unknown ones last', () => {
+  const names = (order, files) => orders[order](files.map(([path, ...rest]) => (
+    rest.length === 1 ? { path, size: rest[0] } : { path, status: rest[0], fromSize: rest[1], toSize: rest[2] }))).map(({ path }) => path).join('');
+  const version = [['a', 5], ['b', null], ['c', 0], ['d', 700], ['e', 5], ['f', null], ['g', 1024], ['h', 5]];
+  assert.equal(names('directories', version), 'abcdefgh');
+  assert.equal(names('size', version), 'gdaehcbf');
+
+  // In a comparison the greater of two sizes counts, whatever happened to the file.
+  assert.equal(names('size', [
+    ['a', 'same', 40, 40], ['b', 'changed', 10, 90], ['c', 'changed', 95, 1], ['d', 'added', null, 92], ['e', 'removed', 91, null],
+    ['f', 'changed', 40, 40], ['g', 'changed', null, 5000], ['h', 'changed', 5000, null], ['i', 'added', null, null], ['j', 'same', 0, 0],
+  ]), 'cdebafjghi');
+
+  assert.equal(names('size', []), '');
+  const files = Object.freeze([{ path: 'a', size: 1 }, { path: 'b', size: 2 }]);
+  assert.deepEqual(orders.size(files).map(({ path }) => path), ['b', 'a'], 'the list itself stays as it was');
+});
+
+test('the size of the whole repository, and what is not known about it', () => {
+  const whole = (...sizes) => strings.repoSize(sizes.map(([bytes, isComplete]) => ({ bytes, isComplete })));
+  assert.equal(whole([1536, true]), 'całe repo: 1.5 KB');
+  assert.equal(whole([0, false]), 'całe repo: co najmniej 0 B');
+  assert.equal(whole([1024 ** 2, true], [1024, false]), 'całe repo: 1.0 MB → co najmniej 1.0 KB');
+  assert.match(strings.unknownSizes(3), /^bez znanej wielkości: 3 pliki, /);
+  assert.match(strings.unknownSizes(12), /^bez znanej wielkości: 12 plików, /);
+  assert.match(strings.unknownVersions(3, 40), /^bez znanej wielkości: 3 z 40 wersji, /);
+});
+
+test('the mock server gives a version the size of its files', async (t) => {
+  const mock = await startMock();
+  t.after(mock.close);
+  for (const repo of mock.repos.values()) {
+    const { sizes } = repo.sizes();
+    assert.deepEqual(sizes.map(({ sha }) => sha), repo.commits.map(({ sha }) => sha));
+    for (const { sha, size } of sizes.filter((_, i) => i < 5 || i % 97 === 0 || i > 1900)) {
+      const files = repo.files(sha).files.map((file) => file.size);
+      assert.equal(size, files.includes(null) ? null : files.reduce((sum, bytes) => sum + bytes, 0), sha);
+    }
+  }
+});
+
 test('bars with an indent share one unit', () => {
   const bars = [{ indent: 0, value: 1 }, { indent: 100, value: 0.95 }, { indent: 800, value: 0.1 }, { indent: 5000, value: 0 }];
   assert.equal(unit(bars, 1000), 900 / 0.95, 'the bar that reaches furthest decides');
@@ -63,13 +104,13 @@ test('bars with an indent share one unit', () => {
 });
 
 test('the sizes next to a name', () => {
-  assert.equal(sizeText({ size: 2048 }), '2,0 KB');
+  assert.equal(sizeText({ size: 2048 }), '2.0 KB');
   assert.equal(sizeText({ size: null }), 'brak treści');
   assert.equal(sizeText({ status: 'added', fromSize: null, toSize: 5 }), '5 B');
   assert.equal(sizeText({ status: 'removed', fromSize: 5, toSize: null }), '5 B');
   assert.equal(sizeText({ status: 'same', fromSize: 5, toSize: 5 }), '5 B');
   assert.equal(sizeText({ status: 'changed', fromSize: 5, toSize: 5 }), '5 B → 5 B');
-  assert.equal(sizeText({ status: 'changed', fromSize: null, toSize: 1024 }), 'brak treści → 1,0 KB');
+  assert.equal(sizeText({ status: 'changed', fromSize: null, toSize: 1024 }), 'brak treści → 1.0 KB');
 });
 
 test('picking versions', () => {

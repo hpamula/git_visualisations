@@ -23,6 +23,16 @@ export function choice(label, options, onPick) {
   return { element, set };
 }
 
+// Rows are thin, so the button of the mouse may go up on the next one, and then the click belongs to neither
+// of them. It means the row where the button went down, unless the pointer went further away.
+export function followPresses(element) {
+  let pressed = null; // the last pointerdown
+  element.addEventListener('pointerdown', (event) => { pressed = event; });
+  const isDragged = (event) => Boolean(pressed)
+    && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 3;
+  return { isDragged, targetOf: (event) => (pressed && !isDragged(event) ? pressed.target : event.target) };
+}
+
 // Makes characters that would hide, break or reorder a name visible: control characters and line
 // breaks, invisible and direction-changing characters, lone surrogates, spaces at the end.
 // Joiners and variation selectors stay where they belong: after characters from outside ASCII.

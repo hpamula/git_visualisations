@@ -1,5 +1,5 @@
 // The list of versions: one or two of them selected, moved through with the keyboard.
-import { el, visible } from './dom.mjs';
+import { el, followPresses, visible } from './dom.mjs';
 import { scales } from './scale.mjs';
 import { formatDate, formatSize, strings } from './strings.mjs';
 
@@ -49,15 +49,20 @@ export function createVersionList(onPick, onPoint) {
   const sizes = new Map(); // sha -> bytes, null when unknown
   let display = {}; // { view, scale, height }, set before the first versions come
 
-  function showBars() {
-    const max = Math.max(0, ...[...rows.keys()].map((sha) => sizes.get(sha) ?? 0));
+  // The bar of one version, without its length yet, and the text for a screen reader.
+  function showSize(row) {
+    const isKnown = (sizes.get(row.dataset.sha) ?? null) !== null;
+    row.lastElementChild.replaceChildren(...(isKnown ? [el('span', { class: 'part muted' })] : []));
+    const { subject, details } = nameOf(row);
+    row.setAttribute('aria-label', [subject, ...details].join(', '));
+  }
+
+  function showLengths() {
+    let max = 0;
+    for (const sha of rows.keys()) max = Math.max(max, sizes.get(sha) ?? 0);
     for (const [sha, row] of rows) {
-      const size = sizes.get(sha) ?? null;
-      const part = el('span', { class: 'part muted' });
-      part.style.setProperty('width', `${scales[display.scale](size ?? 0, max) * 100}%`);
-      row.lastElementChild.replaceChildren(...(size === null ? [] : [part]));
-      const { subject, details } = nameOf(row);
-      row.setAttribute('aria-label', [subject, ...details].join(', '));
+      const part = row.lastElementChild.firstElementChild;
+      part?.style.setProperty('width', `${scales[display.scale](sizes.get(sha), max) * 100}%`);
     }
   }
 
@@ -104,7 +109,10 @@ export function createVersionList(onPick, onPoint) {
     const previous = rows;
     rows = new Map(versions.map((version) => {
       const old = previous.get(version.sha);
-      return [version.sha, old && contents.get(old) === JSON.stringify(version) ? old : versionRow(version)];
+      if (old && contents.get(old) === JSON.stringify(version)) return [version.sha, old];
+      const row = versionRow(version);
+      showSize(row);
+      return [version.sha, row];
     }));
 
     for (const [sha, row] of previous) {
@@ -118,7 +126,7 @@ export function createVersionList(onPick, onPoint) {
       else element.insertBefore(row, next);
     }
 
-    showBars();
+    showLengths();
 
     setCurrent(rows.get(current?.dataset.sha) ?? element.firstElementChild);
     if (focused && !element.contains(document.activeElement)) current?.focus({ preventScroll: true });
@@ -135,12 +143,14 @@ export function createVersionList(onPick, onPoint) {
     if (event.shiftKey) event.preventDefault(); // no text selection on Shift + click
   });
 
+  const { targetOf } = followPresses(element);
   element.addEventListener('click', (event) => {
-    const row = event.target.closest('.version');
-    if (!row) return;
+    const target = targetOf(event);
+    const row = target.closest('.version');
+    if (!row?.isConnected) return;
     setCurrent(row);
     row.focus({ preventScroll: true });
-    const join = event.target.closest('.check') || event.ctrlKey || event.metaKey || event.shiftKey;
+    const join = target.closest('.check') || event.ctrlKey || event.metaKey || event.shiftKey;
     onPick(row.dataset.sha, Boolean(join));
   });
 
@@ -171,22 +181,34 @@ export function createVersionList(onPick, onPoint) {
     setSelected,
 
     setSizes(list) {
-      sizes.clear();
-      for (const { sha, size } of list) sizes.set(sha, size);
-      showBars();
+      for (const { sha, size } of list) {
+        if (sizes.get(sha) === size) continue;
+        sizes.set(sha, size);
+        if (rows.has(sha)) showSize(rows.get(sha));
+      }
+      showLengths();
       if (pointed) onPoint(nameOf(pointed));
     },
 
-    // The same versions stay in sight when the view or the height changes.
+    // The same versions stay in sight when the view or the height changes: the one that is pointed at or
+    // else the first one, and the one chosen last.
     setDisplay(next) {
-      if (next.view !== display.view) point(null);
-      const row = pointed ?? [...rows.values()].find(({ offsetTop, offsetHeight }) => offsetTop + offsetHeight > element.scrollTop);
-      const offset = pointed ? pointed.offsetTop - element.scrollTop : 0;
+      const { view, scale, height } = display;
       display = next;
+      if (scale !== display.scale) showLengths();
+      if (view === display.view && height === display.height) return;
+      const { scrollTop, clientHeight } = element;
+      const isSeen = (row) => row.offsetTop + row.offsetHeight > scrollTop && row.offsetTop < scrollTop + clientHeight;
+      const first = [...rows.values()].find(isSeen);
+      const chosen = current && isSeen(current) ? current : null;
+      const held = view === display.view ? pointed : null;
+      const offset = held ? held.offsetTop - scrollTop : 0;
+      if (view !== display.view) point(null);
       element.dataset.view = display.view;
       element.style.setProperty('--row', `${display.height}px`);
-      showBars();
-      if (row) element.scrollTop = row.offsetTop - offset;
+      const anchor = held ?? first;
+      if (anchor) element.scrollTop = anchor.offsetTop - offset;
+      if (!held) chosen?.scrollIntoView({ block: 'nearest' });
     },
   };
 }

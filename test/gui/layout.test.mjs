@@ -96,6 +96,8 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
   return { thin };
 }
 
+const megabytes = (files, side) => (files.reduce((sum, file) => sum + file[side], 0) / 1024 ** 2).toFixed(1);
+
 together('layout', () => {
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
@@ -106,8 +108,9 @@ together('layout', () => {
         const { files } = repo.files(repo.head);
         checkRows(await measure(page), files, inOneVersion, 'log₂');
 
-        const facts = await page.locator('header .facts').innerText();
-        assert.match(facts, new RegExp(`${repo.head.slice(0, 8)}[^]*${files.length} plik[^]*największy plik: 20,0 MB`));
+        const facts = (await page.locator('header .facts').innerText()).split('\n');
+        assert.deepEqual([facts[0], ...facts.slice(3, 6)],
+          [repo.head.slice(0, 8), `${files.length} plików`, `całe repo: ${megabytes(files, 'size')} MB`, 'największy plik: 20.0 MB']);
         assert.ok(await headerHeight(page) <= (width === 1440 ? 60 : 96), 'two lines, in a narrow window four');
 
         const background = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
@@ -141,7 +144,9 @@ together('layout', () => {
           assert.equal(row.sign, signs[different[index].status]);
           near(row.pathLeft - row.nameLeft, gap, 'a constant gap for the sign');
         });
-        assert.ok(await headerHeight(page) <= (width === 1440 ? 60 : 96), 'two lines, in a narrow window four');
+        assert.ok(await headerHeight(page) <= (width === 1440 ? 60 : 114), 'two lines, in a narrow window five, two of them with switches');
+        const total = `całe repo: ${megabytes(files, 'fromSize')} MB → ${megabytes(files, 'toSize')} MB`;
+        await page.locator('header .facts').getByText(total, { exact: true }).waitFor();
         const [from, to] = await page.locator('.side').allInnerTexts();
         assert.ok(from.startsWith(older.slice(0, 8)) && to.startsWith(repo.head.slice(0, 8)), 'older → newer');
         for (const status of ['added', 'removed', 'changed']) {
@@ -155,7 +160,8 @@ together('layout', () => {
         const all = await measure(page);
         checkRows(all, files, inComparison, 'liniowa');
         all.rows.forEach((row) => near(row.pathLeft - row.nameLeft, gap, 'the same gap without a sign'));
-        assert.match(await page.locator('header .facts').innerText(), /największy plik: 20,0 MB/);
+        assert.match(await page.locator('header .facts').innerText(), /największy plik: 20\.0 MB/);
+        await page.locator('header .facts').getByText(total, { exact: true }).waitFor(); // the files not shown before counted, too
         await pickOption(page, 'log₂');
         checkRows(await measure(page), files, inComparison, 'log₂');
         assert.deepEqual(problems, []);
@@ -205,20 +211,20 @@ together('layout', () => {
     await waitForFiles(page, /./);
     const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
     const list = page.locator('.files');
-    assert.deepEqual(await picked(), ['nazwy', 'log₂']);
+    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'log₂']);
     await list.evaluate((element) => { element.scrollTop = 4000; });
     await pickOption(page, 'liniowa');
     assert.equal(await list.evaluate((element) => element.scrollTop), 4000, 'the place stays');
     await page.reload();
     await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['nazwy', 'liniowa']);
+    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'liniowa']);
     await versions(page).nth(2).locator('.check').click();
     await waitForFiles(page, '→');
-    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'liniowa']);
+    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'foldery', 'liniowa']);
     await page.evaluate(() => localStorage.setItem('git-visualisations.scale', 'constructor'));
     await page.reload();
     await waitForFiles(page, '→');
-    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'log₂']);
+    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'foldery', 'log₂']);
     assert.deepEqual(problems, []);
   });
 
