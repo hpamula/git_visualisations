@@ -47,6 +47,7 @@ export function createSelection(onClear, onLine) {
   return {
     element,
     has: (path) => paths.has(path),
+    paths: () => [...paths],
     toggle(path) {
       added = null;
       if (paths.delete(path)) return;

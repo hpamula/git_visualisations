@@ -47,6 +47,13 @@ const bar = (segments, value, width) => segments.map(({ role, from, to }) => {
   return part;
 });
 
+// The bar below the first one: how often the file was changed. A frame, so that the two are told apart.
+function rateBar(file, { extensions, rateOf }) {
+  const element = el('span', { class: `part rate ${colorOf(file.path, extensions)}` });
+  element.style.setProperty('width', `calc(var(--rate) * ${rateOf(file)})`);
+  return element;
+}
+
 function barRow(file, segments, value) {
   const row = el('li', {
     class: `file ${file.status ?? ''}`, role: 'option', 'aria-selected': 'false', 'aria-label': label(file),
@@ -92,15 +99,25 @@ function longestName(files, ruler) {
 // Rows come in groups, and the browser skips the work for groups out of sight (content-visibility),
 // so that thousands of files appear at once and names still can be searched with the browser's own search.
 // A skipped group has no known width, hence --longest.
-export function createRows(view, files, { extensions, value, ruler }) {
+// With `rateOf` every row has two bars, and `rateText` is written on the second one next to names.
+export function createRows(view, files, { extensions, value, ruler, rateOf, rateText }) {
   const create = view === 'bars' ? barRow : nameRow;
   const rows = files.map((file) => create(file, parts(file, colorOf(file.path, extensions)), value));
+  if (rateOf) {
+    files.forEach((file, index) => {
+      rows[index].append(rateBar(file, { extensions, rateOf }));
+      if (view !== 'names') return;
+      const text = el('div', { class: 'name second' }, rateText(file));
+      text.style.setProperty('left', `${MARGIN + indentOf(file)}px`);
+      rows[index].append(text);
+    });
+  }
   const longest = view === 'names' ? longestName(files, ruler) : 0;
   const groups = [];
   for (let start = 0; start < rows.length; start += GROUP) {
     const members = rows.slice(start, start + GROUP);
     const group = el('ul', view === 'bars' ? { role: 'group' } : {}, ...members);
-    group.style.setProperty('height', view === 'bars' ? `calc(var(--row) * ${members.length})` : `${members.length * ROW.names}px`);
+    group.style.setProperty('height', `calc(var(--step) * ${members.length})`);
     group.style.setProperty('--longest', `${longest}px`);
     groups.push(group);
   }

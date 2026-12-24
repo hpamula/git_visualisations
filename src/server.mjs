@@ -152,6 +152,8 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
         return refresh(req, repository);
       case 'GET sizes 0':
         return json(await repository.versionSizes());
+      case 'GET history 0':
+        return json(await repository.fileHistory());
       case 'GET versions 0':
         return json(await repository.versions());
       case 'GET files 1':

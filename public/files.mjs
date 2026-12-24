@@ -3,6 +3,7 @@ import { choice, el, followPresses, visible } from './dom.mjs';
 import { EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
 import { largest, orders, parts, scales, unit } from './scale.mjs';
+import { withMarks } from './marks.mjs';
 import { createSelection } from './selection.mjs';
 import { formatDate, sizeText, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
@@ -45,8 +46,12 @@ function totalSize(files, side) {
 }
 
 // `onDisplay` is told about every change of the view, the scale and the height of bars.
-export function createView(element, onDisplay) {
-  let shown = null; // { files, comparison } on the screen
+// `onFiles` gets the paths whose commits are of interest: of the file that is pointed at, or else of those picked.
+export function createView(element, onDisplay, onFiles) {
+  let shown = null; // { files, comparison, versions } on the screen; the versions from the newest
+  let history = null; // which commits changed which files, once it is known
+  let isRated = false; // whether rows have the second bar, with the frequency of changes
+  let touched = null; // paths changed by the version that is pointed at
   let files = []; // those of them that are in the list
   let rows = []; // their elements
   let bars = []; // { indent, value } of each, in the view of bars
@@ -66,9 +71,9 @@ export function createView(element, onDisplay) {
     toTop();
   });
   const viewChoice = rememberedChoice('view', strings.view, strings.views, () => {
-    const row = list.scrollTop / ROW[list.dataset.view];
+    const row = list.scrollTop / step();
     showFiles();
-    list.scrollTop = row * ROW[list.dataset.view]; // the same files stay in sight
+    list.scrollTop = row * step(); // the same files stay in sight
     onDisplay(display());
   });
   const orderChoice = rememberedChoice('order', strings.order, strings.orders, () => {
@@ -96,11 +101,29 @@ export function createView(element, onDisplay) {
       facts),
     pointedLine);
   const list = el('div', { class: 'files', tabindex: '0' });
+  const marked = withMarks(list);
+
+  // From one row to the next, in px.
+  function step() {
+    const height = ROW[list.dataset.view];
+    if (!isRated) return height;
+    return list.dataset.view === 'bars' ? 2 * height + 2 : 2 * height;
+  }
+
+  const countsOf = (file) => shown.versions.map((sha) => history.counts(sha, file.path)).find(({ existed }) => existed)
+    ?? { changed: 0, existed: 0 };
+  const rateOf = (file) => {
+    const { changed, existed } = countsOf(file);
+    return existed ? changed / existed : 0;
+  };
+  const rateText = (file) => strings.rate(countsOf(file));
+  const inOrder = (all) => orders[isRated || orderChoice.value() !== 'frequency' ? orderChoice.value() : 'directories'](all, rateOf);
 
   function setHeight(height) {
     ROW.bars = Math.min(Math.max(height, HEIGHT.min), HEIGHT.max);
     list.style.setProperty('--row', `${ROW.bars}px`);
     list.style.setProperty('--middle', `${Math.floor(ROW.bars / 2) - 1}px`);
+    if (list.dataset.view) list.style.setProperty('--step', `${step()}px`);
   }
   setHeight(Number(recall('height')) || HEIGHT.default);
 
@@ -109,7 +132,7 @@ export function createView(element, onDisplay) {
     pointedName.className = version ? 'one-line' : '';
     pointedName.replaceChildren(...(version
       ? [el('span', { class: 'subject' }, version.subject), el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
-      : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${sizeText(file)}`)] : []));
+      : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${sizeText(file)}${isRated ? `  ${rateText(file)}` : ''}`)] : []));
   }
 
   // Shows the name of a file in the header and marks its bar; -1 for none.
@@ -118,10 +141,25 @@ export function createView(element, onDisplay) {
     rows[pointed]?.removeAttribute('id');
     pointed = index;
     showName();
+    tellFiles();
     list.removeAttribute('aria-activedescendant');
     if (index < 0) return;
     rows[index].id = 'pointed';
-    list.setAttribute('aria-activedescendant', 'pointed');
+    if (list.dataset.view === 'bars') list.setAttribute('aria-activedescendant', 'pointed');
+  }
+
+  const tellFiles = () => onFiles(pointed < 0 ? selection.paths() : [files[pointed].path]);
+
+  // Files changed by the version that is pointed at stay as they are, all others step back.
+  function showTouched() {
+    const places = [];
+    files.forEach((file, index) => {
+      const isTouched = touched !== null && touched.has(file.path);
+      rows[index].classList.toggle('touched', isTouched);
+      if (isTouched) places.push(index / files.length);
+    });
+    list.classList.toggle('marking', touched !== null);
+    marked.show(places);
   }
 
   // ---- Picking files with a click; they stay picked in the other view, scale and version.
@@ -138,14 +176,14 @@ export function createView(element, onDisplay) {
       rows[index].classList.toggle('picked', isPicked);
       if (list.dataset.view === 'bars') rows[index].setAttribute('aria-selected', String(isPicked));
     });
-    selection.show(orders[orderChoice.value()](shown.files));
+    selection.show(inOrder(shown.files));
+    tellFiles();
   }
 
   // The file may not be in the list: when it did not change, or is not in this version.
   function showInTheMiddle(index) {
     if (index < 0) return;
-    const height = ROW[list.dataset.view];
-    list.scrollTop = (index + 0.5) * height - list.clientHeight / 2;
+    list.scrollTop = (index + 0.5) * step() - list.clientHeight / 2;
     point(index);
   }
 
@@ -183,7 +221,12 @@ export function createView(element, onDisplay) {
     point(-1);
   }
 
-  const fit = () => list.style.setProperty('--unit', `${unit(bars, list.clientWidth)}px`);
+  // The two bars have a unit each. Frequencies are always drawn in a linear scale.
+  function fit() {
+    list.style.setProperty('--unit', `${unit(bars, list.clientWidth)}px`);
+    const rates = isRated ? files.map((file) => ({ indent: indentOf(list.dataset.view === 'bars' ? file : { path: '' }), value: rateOf(file) })) : [];
+    list.style.setProperty('--rate', `${unit(rates, list.clientWidth)}px`);
+  }
   new ResizeObserver(fit).observe(list);
 
   function showFiles() {
@@ -191,7 +234,8 @@ export function createView(element, onDisplay) {
     const view = viewChoice.value();
     const before = files[pointed]?.path;
     point(-1);
-    files = orders[orderChoice.value()](comparison && scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
+    isRated = orderChoice.value() === 'frequency' && history !== null;
+    files = inOrder(comparison && scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
     const max = largest(files);
     const value = (size) => scales[scaleChoice.value()](size, max);
     scopeChoice.set(scope);
@@ -201,16 +245,20 @@ export function createView(element, onDisplay) {
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
 
     list.className = `files ${view}`;
+    list.classList.toggle('rated', isRated);
     list.dataset.view = view;
+    list.style.setProperty('--step', `${step()}px`);
     const ruler = createRuler(getComputedStyle(list).font);
-    const created = createRows(view, files, { extensions, value, ruler });
+    const created = createRows(view, files, { extensions, value, ruler, rateOf: isRated && rateOf, rateText });
     rows = created.rows;
     list.replaceChildren(...created.groups);
     showSelection();
+    showTouched();
 
     pointedLine.hidden = view !== 'bars';
     if (view !== 'bars') {
       bars = [];
+      fit();
       list.removeAttribute('role');
       list.removeAttribute('aria-label');
       list.removeAttribute('aria-multiselectable');
@@ -221,7 +269,7 @@ export function createView(element, onDisplay) {
     list.setAttribute('aria-multiselectable', 'true');
     bars = files.map((file) => ({ indent: indentOf(file), value: value(parts(file)?.at(-1).to ?? 0) }));
     fit();
-    room.textContent = '0'.repeat(Math.max(0, ...files.map((file) => ruler.columns(nameText(file)))));
+    room.textContent = '0'.repeat(Math.max(0, ...files.map((file) => ruler.columns(nameText(file) + (isRated ? `  ${rateText(file)}` : '')))));
     if (before !== undefined) point(files.findIndex((file) => file.path === before));
   }
 
@@ -229,7 +277,7 @@ export function createView(element, onDisplay) {
   // browser reports that too; until the pointer itself moves, it does not count.
 
   let byKeys = false;
-  const pointAt = (event) => { if (list.dataset.view === 'bars') point(rows.indexOf(event.target.closest('.file'))); };
+  const pointAt = (event) => point(rows.indexOf(event.target.closest('.file')));
   list.addEventListener('pointerover', (event) => { if (!byKeys) pointAt(event); });
   list.addEventListener('pointermove', (event) => {
     if (byKeys) pointAt(event);
@@ -248,7 +296,7 @@ export function createView(element, onDisplay) {
   // Scrolls no further than needed to see the whole row.
   function reveal(index) {
     byKeys = true;
-    const height = ROW[list.dataset.view];
+    const height = step();
     const top = index * height;
     list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + height - list.clientHeight));
   }
@@ -262,26 +310,27 @@ export function createView(element, onDisplay) {
       reveal(pointed); // the field may have covered it
       return;
     }
-    const page = Math.max(1, Math.floor(list.clientHeight / ROW.bars) - 1);
+    const page = Math.max(1, Math.floor(list.clientHeight / step()) - 1);
     const steps = {
       ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -files.length, End: files.length,
     };
     if (!Object.hasOwn(steps, event.key)) return;
     event.preventDefault();
     const isJump = event.key === 'Home' || event.key === 'End';
-    const first = Math.ceil(list.scrollTop / ROW.bars); // the first arrow points at the top of what is seen
+    const first = Math.ceil(list.scrollTop / step()); // the first arrow points at the top of what is seen
     const target = pointed < 0 && !isJump ? first : pointed + steps[event.key];
     const index = Math.min(Math.max(target, 0), files.length - 1);
     point(index);
     reveal(index);
   });
 
-  function show(allFiles, comparison, repo, title, details) {
+  function show(allFiles, versions, repo, title, details) {
+    const comparison = versions.length > 1;
     const nextPlace = comparison ? `${repo} compare` : repo;
     layout();
     loading = false;
     status.textContent = notice;
-    shown = { files: allFiles, comparison };
+    shown = { files: allFiles, comparison, versions: versions.map(({ sha }) => sha) };
     what.className = comparison ? 'what pair' : 'what';
     what.replaceChildren(...title);
     facts.replaceChildren(...details, largestText, unknownText, empty, legend);
@@ -292,26 +341,38 @@ export function createView(element, onDisplay) {
     place = nextPlace;
   }
 
-  const layout = () => { if (!list.isConnected) element.replaceChildren(header, list, selection.element); };
+  const layout = () => { if (!list.isConnected) element.replaceChildren(header, marked.element, selection.element); };
 
   return {
     display,
 
-    // Makes bars higher or lower by `step` px, 0 brings the default back. The bar that is pointed at, or
+    // Makes bars higher or lower by `change` px, 0 brings the default back. The bar that is pointed at, or
     // else the first one in sight, stays in its place.
-    changeHeight(step) {
+    changeHeight(change) {
       if (viewChoice.value() !== 'bars') return;
-      const index = pointed < 0 ? list.scrollTop / ROW.bars : pointed;
-      const offset = index * ROW.bars - list.scrollTop;
-      setHeight(step ? ROW.bars + step : HEIGHT.default);
+      const index = pointed < 0 ? list.scrollTop / step() : pointed;
+      const offset = index * step() - list.scrollTop;
+      setHeight(change ? ROW.bars + change : HEIGHT.default);
       remember('height', ROW.bars);
       byKeys = true;
-      list.scrollTop = index * ROW.bars - offset;
+      list.scrollTop = index * step() - offset;
       onDisplay(display());
     },
 
     // The name of the version whose bar is pointed at: { subject, details }; null for none.
     showVersionName: showName,
+
+    // Which commits changed which files; null when it is not known yet.
+    setHistory(next) {
+      history = next;
+      if (shown && orderChoice.value() === 'frequency') showFiles();
+    },
+
+    // Lets the files with these paths stand out; null for none.
+    mark(paths) {
+      touched = paths;
+      showTouched();
+    },
 
     // Files stay picked for as long as the repository is the same.
     setRepo(repo) {
@@ -330,7 +391,7 @@ export function createView(element, onDisplay) {
     },
 
     showVersion(repo, version, files) {
-      show(files, false, repo, [visible(version.subject)], [
+      show(files, [version], repo, [visible(version.subject)], [
         el('span', { class: 'mono' }, shortSha(version.sha)),
         el('span', {}, formatDate(new Date(version.time * 1000))),
         el('span', {}, visible(version.author)),
@@ -344,7 +405,7 @@ export function createView(element, onDisplay) {
         el('span', { class: 'mono' }, shortSha(version.sha)),
         el('span', { class: 'subject' }, visible(version.subject)));
       const total = (status) => files.filter((file) => file.status === status).length;
-      show(files, true, repo, [side(older), el('span', {}, '→'), side(newer)], [
+      show(files, [newer, older], repo, [side(older), el('span', {}, '→'), side(newer)], [
         el('span', { class: 'added' }, strings.added(total('added'))),
         el('span', { class: 'removed' }, strings.removed(total('removed'))),
         el('span', { class: 'changed' }, strings.changed(total('changed'))),

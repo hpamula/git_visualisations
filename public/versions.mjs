@@ -1,5 +1,6 @@
 // The list of versions: one or two of them selected, moved through with the keyboard.
 import { el, followPresses, visible } from './dom.mjs';
+import { withMarks } from './marks.mjs';
 import { scales } from './scale.mjs';
 import { formatDate, formatSize, strings } from './strings.mjs';
 
@@ -35,13 +36,15 @@ function versionRow(version) {
   return row;
 }
 
-// Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { subject, details } of the
-// version whose bar is pointed at, null for none.
+// Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { sha, subject, details } of
+// the version that is pointed at, null for none.
 export function createVersionList(onPick, onPoint) {
   const element = el('div', {
     class: 'versions', 'data-view': 'bars', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': strings.versions,
   });
+  const marked = withMarks(element);
   let rows = new Map();
+  let touching = null; // shas that stand out
   let current = null; // the one row reachable with Tab
 
   // ---- The size of the whole repository in each version, as a bar; the largest one fills the width.
@@ -70,7 +73,7 @@ export function createVersionList(onPick, onPoint) {
     const version = JSON.parse(contents.get(row));
     const size = sizes.get(version.sha);
     const sizeText = size === undefined ? [] : [size === null ? strings.unknownSize : formatSize(size)];
-    return { subject: visible(version.subject), details: [...detailsOf(version), ...sizeText] };
+    return { sha: version.sha, subject: visible(version.subject), details: [...detailsOf(version), ...sizeText] };
   }
 
   // ---- Pointing at a bar. As with files: rows that keys move under a resting pointer do not count.
@@ -79,7 +82,6 @@ export function createVersionList(onPick, onPoint) {
   let byKeys = false;
 
   function point(row) {
-    if (display.view !== 'bars') row = null;
     if (row === pointed) return;
     pointed?.classList.remove('aimed');
     pointed = row;
@@ -96,6 +98,18 @@ export function createVersionList(onPick, onPoint) {
   element.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') point(null); });
   element.addEventListener('focusin', (event) => point(event.target.closest('.version')));
   element.addEventListener('focusout', () => point(null));
+
+  // Commits that changed the files of interest stay as they are, all others step back.
+  function showTouching() {
+    const places = [];
+    [...rows].forEach(([sha, row], index) => {
+      const isTouching = touching !== null && touching.has(sha);
+      row.classList.toggle('touched', isTouching);
+      if (isTouching) places.push(index / rows.size);
+    });
+    element.classList.toggle('marking', touching !== null);
+    marked.show(places);
+  }
 
   function setCurrent(row) {
     current?.setAttribute('tabindex', '-1');
@@ -127,6 +141,7 @@ export function createVersionList(onPick, onPoint) {
     }
 
     showLengths();
+    showTouching();
 
     setCurrent(rows.get(current?.dataset.sha) ?? element.firstElementChild);
     if (focused && !element.contains(document.activeElement)) current?.focus({ preventScroll: true });
@@ -176,8 +191,15 @@ export function createVersionList(onPick, onPoint) {
   });
 
   return {
-    element,
+    element: marked.element,
     setVersions,
+
+    // Lets these versions stand out; null for none.
+    mark(shas) {
+      touching = shas;
+      showTouching();
+    },
+
     setSelected,
 
     setSizes(list) {

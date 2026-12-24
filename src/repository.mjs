@@ -4,6 +4,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { readFileHistory } from './changes.mjs';
 import { extensionShares } from './extensions.mjs';
 import { git, gitOrNull, linesOf, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
@@ -75,6 +76,7 @@ class Repository {
   #sizes = new Map(); // blob id -> bytes
   #changes = new Map(); // commit -> { parent, bytes, unknown }: what it changed, see totals.mjs
   #totals = { history: null }; // the last answer of versionSizes(), when nothing was missing in it
+  #fileHistory = { history: null }; // the last answer of fileHistory()
   #lastCount = Promise.resolve(); // the end of the last count of versions
   #nextCount = null; // the one that has not begun yet
   #queue = Promise.resolve(); // everything that talks to the remote, one at a time
@@ -130,6 +132,19 @@ class Repository {
     });
     this.#lastCount = this.#nextCount.catch(() => {});
     return this.#nextCount;
+  }
+
+  /** What every commit did to which files, compared with its first parent; see readFileHistory(). */
+  async fileHistory() {
+    const history = await this.#loadHistory();
+    if (this.#fileHistory.history !== history) {
+      const { parents } = history;
+      const input = [...parents].map(([sha, [first]]) => (first ? `${sha} ${first}\n` : `${sha}\n`)).join('');
+      const output = await this.#git(
+        ['diff-tree', '--stdin', '-r', '--root', '--name-status', '-z', '--no-renames'], { input });
+      this.#fileHistory = { history, answer: readFileHistory(output, parents) };
+    }
+    return this.#fileHistory.answer;
   }
 
   /** Shares of extensions in the newest version of the default branch. Needs no file contents. */
@@ -222,6 +237,7 @@ class Repository {
       const commits = tips.size ? await this.#readCommits([...tips]) : [];
       this.#history = {
         fingerprint,
+        parents: new Map(commits.map(({ sha, parents }) => [sha, parents])),
         firstParents: new Map(commits.map(({ sha, parents }) => [sha, parents[0]])),
         ...describeHistory(commits, refs, head),
       };

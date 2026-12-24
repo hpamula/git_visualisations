@@ -4,6 +4,7 @@ import { api, ApiError } from './api.mjs';
 import { createColors } from './colors.mjs';
 import { button, choice, el, visible } from './dom.mjs';
 import { createView } from './files.mjs';
+import { createHistory } from './history.mjs';
 import { createShortcuts } from './shortcuts.mjs';
 import { errorText, strings } from './strings.mjs';
 import { createVersionList, pick } from './versions.mjs';
@@ -32,7 +33,12 @@ const refreshRow = el('div', { class: 'refresh', hidden: '' }, refreshButton, re
 const sizesNote = el('div', { class: 'note', hidden: '' });
 const versionList = createVersionList(
   (sha, join) => select(pick(state.selected, sha, join)),
-  (version) => view.showVersionName(version),
+  (version) => {
+    const paths = version && changes ? changes.pathsOf(version.sha) : null;
+    if (paths) version.details.push(strings.touchedFiles(paths.size));
+    view.showVersionName(version);
+    view.mark(paths);
+  },
 );
 const themes = choice(strings.theme, theme.names.map((name) => [name, strings.themes[name]]), theme.choose);
 const colors = createColors();
@@ -49,7 +55,10 @@ panel.append(
   repoBox, refreshRow, versionList.element, sizesNote, colors.body, shortcuts.body,
   el('div', { class: 'settings' }, themes.element, shortcuts.toggle, colors.toggle));
 
-const view = createView(document.getElementById('view'), versionList.setDisplay);
+const view = createView(document.getElementById('view'), versionList.setDisplay, (paths) => {
+  filesOfInterest = paths;
+  markVersions();
+});
 versionList.setDisplay(view.display());
 
 // ---- Keys that work everywhere, except where text is typed
@@ -124,7 +133,7 @@ function markRepo() {
 }
 
 async function openRepo(repo, selected, method = 'replaceState') {
-  cancel('versions', 'files', 'sizes');
+  cancel('versions', 'files', 'sizes', 'history');
   Object.assign(state, { repo, versions: [], latest: null, selected, refreshedAt: null, notice: '' });
   document.title = `${visible(repo.name)} · git-visualisations`;
   markRepo();
@@ -133,6 +142,8 @@ async function openRepo(repo, selected, method = 'replaceState') {
   sizesNote.hidden = true;
   showRefreshStatus();
   shownKey = null;
+  changesOf = null;
+  setChanges(null);
   view.setRepo(repo.id);
   view.showMessage(strings.loading);
   if (await loadVersions()) refresh();
@@ -173,9 +184,36 @@ function applyVersions(data) {
   versionList.setVersions(state.versions);
   versionList.setSelected(state.selected, { reveal });
   loadSizes();
+  loadChanges();
   showRefreshStatus();
   writeAddress('replaceState');
   showFiles();
+}
+
+// Which commits changed which files. Asked for again only when there are other commits.
+let changes = null;
+let changesOf = null; // the versions it was asked for
+let filesOfInterest = [];
+
+const markVersions = () => versionList.mark(changes && filesOfInterest.length ? changes.commitsOf(filesOfInterest) : null);
+
+function setChanges(next) {
+  changes = next;
+  view.setHistory(changes);
+  markVersions();
+}
+
+async function loadChanges() {
+  const { id } = state.repo;
+  const key = [id, ...state.versions.map(({ sha }) => sha)].join();
+  if (key === changesOf) return;
+  changesOf = key;
+  try {
+    setChanges(createHistory(await newest('history', (signal) => api.history(id, signal))));
+  } catch (error) {
+    if (changesOf === key) changesOf = null;
+    onError(error, () => {});
+  }
 }
 
 // The bars of versions. They are only an addition: when they cannot be had, nothing is reported.
@@ -312,7 +350,7 @@ async function showFiles() {
 // ---- Start and password
 
 function askForPassword() {
-  cancel('versions', 'files', 'sizes');
+  cancel('versions', 'files', 'sizes', 'history');
   refreshStarted.clear();
   refreshFailed.clear();
   state.repo = null;

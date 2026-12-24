@@ -104,6 +104,8 @@ export const strings = {
   // `isComplete` is false when the size of some file is unknown.
   repoSize: (sizes) => `całe repo: ${sizes.map(({ bytes, isComplete }) =>
     `${isComplete ? '' : 'co najmniej '}${formatSize(bytes)}`).join(' → ')}`,
+  rate: ({ changed, existed }) => `zmieniany w ${existed ? Number(((changed / existed) * 100).toFixed(1)) : 0}% commitów (${changed} z ${existed})`,
+  touchedFiles: (n) => count(n, 'zmieniony plik', 'zmienione pliki', 'zmienionych plików'),
   unknownSizes: (n) => `bez znanej wielkości: ${count(n, 'plik', 'pliki', 'plików')}, nie ma ich treści w klonie`,
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
   scope: 'zakres',
@@ -111,7 +113,7 @@ export const strings = {
   view: 'widok',
   views: { bars: 'paski', names: 'nazwy' },
   order: 'kolejność',
-  orders: { directories: 'foldery', size: 'największe' },
+  orders: { directories: 'foldery', size: 'największe', frequency: 'często zmieniane' },
   scale: 'skala',
   scales: { logarithmic: 'log₂', linear: 'liniowa' },
   noChanges: 'te wersje mają takie same pliki',
