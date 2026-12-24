@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  colorOf, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, readPixels, rowPlace, SCALES, setUp, together, THEMES,
-  versions, waitForFiles, WIDTHS,
+  colorOf, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pointAtNothing, readPixels, rowPlace, SCALES, setUp,
+  together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -189,14 +189,14 @@ together('bars', () => {
     const expected = {
       'README.md': '  README.md  1000 B',
       'empty.txt': '  empty.txt  0 B',
-      'grows.txt': '~ grows.txt  1,0 KB → 4,0 KB',
-      'rewritten.txt': '~ rewritten.txt  2,0 KB → 2,0 KB',
-      'old.txt': '− old.txt  2,9 KB',
-      'src/new.mjs': '+ src/new.mjs  5,9 KB',
+      'grows.txt': '~ grows.txt  1.0 KB → 4.0 KB',
+      'rewritten.txt': '~ rewritten.txt  2.0 KB → 2.0 KB',
+      'old.txt': '− old.txt  2.9 KB',
+      'src/new.mjs': '+ src/new.mjs  5.9 KB',
       'not-downloaded.bin': '+ not-downloaded.bin  brak treści',
-      '<img src=x onerror="document.title=1">.html': '+ <img src=x onerror="document.title=1">.html  4,9 KB',
+      '<img src=x onerror="document.title=1">.html': '+ <img src=x onerror="document.title=1">.html  4.9 KB',
       'docs/line\nbreak\u0007.txt': '+ docs/line↵break<U+0007>.txt  300 B',
-      [files.find((file) => file.path.includes('very-long')).path]: `+ docs/${'very-long-name-'.repeat(24)}end.txt  11,7 KB`,
+      [files.find((file) => file.path.includes('very-long')).path]: `+ docs/${'very-long-name-'.repeat(24)}end.txt  11.7 KB`,
     };
     // The gaps are margins, so the texts come one by one.
     const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
@@ -281,7 +281,8 @@ together('bars', () => {
       await waitForFiles(page, /./);
       assert.deepEqual(await places(), before, `${width} px, afterwards`);
     };
-    for (const [index, width] of [900, 960, 1100, 1440].entries()) await check(width, versions(page).nth(1 + index));
+    // Not the version 4: next to the switches, its subject of 87 characters takes a second line even in the widest window.
+    for (const [index, width] of [[1, 900], [2, 960], [3, 1100], [5, 1440]]) await check(width, versions(page).nth(index));
     await versions(page).nth(6).locator('.check').click();
     await waitForFiles(page, '→');
     for (const [index, width] of [900, 1060, 1100, 1440].entries()) await check(width, versions(page).nth(8 + 2 * index).locator('.check'));
@@ -334,7 +335,7 @@ together('bars', () => {
     // The pointer rests over the list all the time and must not take over when the list scrolls.
     const { x, y } = await rowPlace(page, 40);
     await page.mouse.move(x + 200, y);
-    await page.mouse.move(100, 500);
+    await pointAtNothing(page);
     await page.mouse.move(x + 200, y);
     await check(40);
     assert.equal(await page.locator('.files, .files *').evaluateAll((all) => all.filter((element) => element.tabIndex >= 0).length), 1);
@@ -372,11 +373,10 @@ together('bars', () => {
     await page.mouse.up();
     await check(50);
     await page.keyboard.press('ArrowDown');
-    await page.mouse.move(100, 500);
+    await pointAtNothing(page);
     assert.equal(await pointedText(page), '');
 
     // Without a file pointed at, the first arrow takes the first one in sight.
-    await page.mouse.move(100, 500);
     await list.evaluate((element) => { element.scrollTop = 1200; });
     await page.keyboard.press('ArrowDown');
     await check(200);
@@ -416,11 +416,12 @@ together('bars', () => {
     await waitForFiles(page, repo.find(repo.head).subject);
     const { files } = repo.files(repo.head);
     const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
-    assert.deepEqual(await picked(), ['paski', 'log₂']);
-    assert.match(await page.locator('.options').innerText(), /widok:\s+paski\s+nazwy\s+skala:\s+log₂\s+liniowa/);
+    assert.deepEqual(await picked(), ['paski', 'foldery', 'log₂']);
+    assert.match(await page.locator('.options').innerText(),
+      /widok:\s+paski\s+nazwy\s+kolejność:\s+foldery\s+największe\s+skala:\s+log₂\s+liniowa/);
     await page.locator('.files').evaluate((list) => { list.scrollTop = 6 * 500; });
     await pickOption(page, 'nazwy');
-    assert.deepEqual(await picked(), ['nazwy', 'log₂']);
+    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'log₂']);
     assert.equal(await page.locator('.name').count(), files.length);
     assert.equal(await page.locator('.files').evaluate((list) => list.scrollTop), 24 * 500, 'the same files stay in sight');
     assert.equal(await page.locator('.pointed').isVisible(), false);
@@ -429,12 +430,12 @@ together('bars', () => {
     assert.deepEqual(await pointedRows(page), [], 'names need no pointing');
     await page.reload();
     await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['nazwy', 'log₂']);
+    assert.deepEqual(await picked(), ['nazwy', 'foldery', 'log₂']);
     await pickOption(page, 'paski');
     await page.evaluate(() => localStorage.setItem('git-visualisations.view', 'toString'));
     await page.reload();
     await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['paski', 'log₂']);
+    assert.deepEqual(await picked(), ['paski', 'foldery', 'log₂']);
     assert.deepEqual(problems, []);
   });
 

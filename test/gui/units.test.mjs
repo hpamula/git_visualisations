@@ -8,9 +8,9 @@ import { errorText, formatDate, formatSize, sizeText, strings } from '../../publ
 import { pick } from '../../public/versions.mjs';
 import { comparePaths } from '../support/mock-server.mjs';
 
-test('sizes use B, KB and MB with a comma', () => {
+test('sizes use B, KB and MB with a dot', () => {
   assert.deepEqual([0, 1023, 1024, 1536, 1024 ** 2 - 1, 1024 ** 2, 17 * 1024 ** 2].map(formatSize),
-    ['0 B', '1023 B', '1,0 KB', '1,5 KB', '1,0 MB', '1,0 MB', '17,0 MB']);
+    ['0 B', '1023 B', '1.0 KB', '1.5 KB', '1.0 MB', '1.0 MB', '17.0 MB']);
   assert.equal(formatDate(new Date(2026, 0, 5, 7, 3)), '05.01.2026 07:03');
   assert.equal(formatDate(new Date(99999999999999 * 1000)), 'data nieznana');
 });
@@ -63,13 +63,13 @@ test('bars with an indent share one unit', () => {
 });
 
 test('the sizes next to a name', () => {
-  assert.equal(sizeText({ size: 2048 }), '2,0 KB');
+  assert.equal(sizeText({ size: 2048 }), '2.0 KB');
   assert.equal(sizeText({ size: null }), 'brak treści');
   assert.equal(sizeText({ status: 'added', fromSize: null, toSize: 5 }), '5 B');
   assert.equal(sizeText({ status: 'removed', fromSize: 5, toSize: null }), '5 B');
   assert.equal(sizeText({ status: 'same', fromSize: 5, toSize: 5 }), '5 B');
   assert.equal(sizeText({ status: 'changed', fromSize: 5, toSize: 5 }), '5 B → 5 B');
-  assert.equal(sizeText({ status: 'changed', fromSize: null, toSize: 1024 }), 'brak treści → 1,0 KB');
+  assert.equal(sizeText({ status: 'changed', fromSize: null, toSize: 1024 }), 'brak treści → 1.0 KB');
 });
 
 test('picking versions', () => {

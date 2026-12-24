@@ -59,7 +59,7 @@ together('palette', () => {
 
         await waitForFiles(page, /./);
         await versions(page).nth(1).hover();
-        await check('one version', [bg, ...extensions], palette[theme]);
+        await check('a version pointed at', [bg, fg, ...extensions], palette[theme]);
         await page.locator('.file').nth(20).hover();
         await check('a file pointed at', [bg, fg, ...extensions], palette[theme]);
         await pickOption(page, 'nazwy');

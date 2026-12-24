@@ -92,7 +92,7 @@ together('selection', () => {
     await page.keyboard.down('Shift');
     await clickRow(page, indexOf('grows.txt'));
     await page.keyboard.up('Shift');
-    await check(page, [indexOf('README.md'), indexOf('grows.txt')], ['README.md  1000 B', 'grows.txt  4,0 KB']);
+    await check(page, [indexOf('README.md'), indexOf('grows.txt')], ['README.md  1000 B', 'grows.txt  4.0 KB']);
   });
 
   test('a tap picks a file', async (t) => {
@@ -101,7 +101,7 @@ together('selection', () => {
       const { x, y } = await rowPlace(page, indexOf(name));
       await page.touchscreen.tap(x + 300, y);
     }
-    await check(page, [indexOf('README.md'), indexOf('grows.txt')], ['README.md  1000 B', 'grows.txt  4,0 KB']);
+    await check(page, [indexOf('README.md'), indexOf('grows.txt')], ['README.md  1000 B', 'grows.txt  4.0 KB']);
   });
 
   test('the view with names: the same, and a part of a name can still be marked', async (t) => {
@@ -111,7 +111,7 @@ together('selection', () => {
     await clickRow(page, empty, { height: NAMES, at: 'end' });
     await clickRow(page, unknown, { height: NAMES });
     await clickRow(page, grows, { height: NAMES, at: 1 }); // the wall of the frame
-    const all = ['README.md  1000 B', 'empty.txt  0 B', 'not-downloaded.bin  brak treści', 'grows.txt  4,0 KB'];
+    const all = ['README.md  1000 B', 'empty.txt  0 B', 'not-downloaded.bin  brak treści', 'grows.txt  4.0 KB'];
     await check(page, [readme, empty, unknown, grows], all);
 
     const { x, y, width } = await page.locator('.base').nth(readme).boundingBox();
@@ -206,7 +206,7 @@ together('selection', () => {
     await waitForFiles(page, repo.find(repo.head).subject);
     const paths = repo.files(repo.head).files.map((file) => file.path);
     const list = page.locator('.files');
-    const pickedPaths = async () => (await lines(page))?.map((line) => line.replace(/ {2}[\d,]+ \S+$/, ''));
+    const pickedPaths = async () => (await lines(page))?.map((line) => line.replace(/ {2}[\d.]+ \S+$/, ''));
     await list.focus();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
@@ -283,26 +283,26 @@ together('selection', () => {
     const names = ['grows.txt', 'old.txt', 'src/new.mjs', 'not-downloaded.bin', 'README.md', 'rewritten.txt', 'empty.txt'];
     for (const name of names) await clickRow(page, indexOf(name));
     await check(page, names.map(indexOf), [
-      '~ grows.txt  1,0 KB → 4,0 KB',
-      '− old.txt  2,9 KB',
-      '+ src/new.mjs  5,9 KB',
+      '~ grows.txt  1.0 KB → 4.0 KB',
+      '− old.txt  2.9 KB',
+      '+ src/new.mjs  5.9 KB',
       '+ not-downloaded.bin  brak treści',
       'README.md  1000 B',
-      '~ rewritten.txt  2,0 KB → 2,0 KB',
+      '~ rewritten.txt  2.0 KB → 2.0 KB',
       'empty.txt  0 B',
     ]);
 
     await versions(page).nth(0).click();
     await waitForFiles(page, 'Hostile');
     await page.waitForFunction(() => document.querySelector('.what:not(.pair)'));
-    assert.deepEqual(await lines(page), ['grows.txt  4,0 KB', 'old.txt  nie ma w tej wersji', 'src/new.mjs  5,9 KB',
-      'not-downloaded.bin  brak treści', 'README.md  1000 B', 'rewritten.txt  2,0 KB', 'empty.txt  0 B']);
+    assert.deepEqual(await lines(page), ['grows.txt  4.0 KB', 'old.txt  nie ma w tej wersji', 'src/new.mjs  5.9 KB',
+      'not-downloaded.bin  brak treści', 'README.md  1000 B', 'rewritten.txt  2.0 KB', 'empty.txt  0 B']);
     assert.equal((await picked(page)).length, 6);
 
     await versions(page).nth(3).click();
     await waitForFiles(page, 'Start');
-    assert.deepEqual(await lines(page), ['grows.txt  1,0 KB', 'old.txt  2,9 KB', 'src/new.mjs  nie ma w tej wersji',
-      'not-downloaded.bin  nie ma w tej wersji', 'README.md  1000 B', 'rewritten.txt  2,0 KB', 'empty.txt  0 B']);
+    assert.deepEqual(await lines(page), ['grows.txt  1.0 KB', 'old.txt  2.9 KB', 'src/new.mjs  nie ma w tej wersji',
+      'not-downloaded.bin  nie ma w tej wersji', 'README.md  1000 B', 'rewritten.txt  2.0 KB', 'empty.txt  0 B']);
     assert.equal((await picked(page)).length, 5);
     assert.deepEqual(problems, []);
   });
@@ -325,7 +325,7 @@ together('selection', () => {
     };
     const indexes = Object.keys(shownAs).map((path) => files.findIndex((file) => file.path === path));
     for (const index of indexes) await clickRow(page, index);
-    const sizes = ['7 B', '7 B', '7 B', '7 B', '7 B', '4,9 KB', '300 B', '11,7 KB', '80 B', '90 B'];
+    const sizes = ['7 B', '7 B', '7 B', '7 B', '7 B', '4.9 KB', '300 B', '11.7 KB', '80 B', '90 B'];
     await check(page, indexes, Object.values(shownAs).map((name, i) => `${name}  ${sizes[i]}`));
     assert.equal(await page.locator('.selection img').count(), 0);
     assert.match(await page.title(), /^garden/);
@@ -334,7 +334,7 @@ together('selection', () => {
 
   test('files stay picked in the other view, scale, scope and version, until another repository', async (t) => {
     const { mock, page, indexOf, problems } = await openGardenComparison(shared, t);
-    const expected = ['~ grows.txt  1,0 KB → 4,0 KB', 'README.md  1000 B', '− old.txt  2,9 KB'];
+    const expected = ['~ grows.txt  1.0 KB → 4.0 KB', 'README.md  1000 B', '− old.txt  2.9 KB'];
     const indexes = ['grows.txt', 'README.md', 'old.txt'].map(indexOf);
     for (const index of indexes) await clickRow(page, index);
     await check(page, indexes, expected);
@@ -358,7 +358,7 @@ together('selection', () => {
     mock.fail('/files/');
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
-    assert.deepEqual(await lines(page), ['grows.txt  4,0 KB', 'README.md  1000 B', 'old.txt  nie ma w tej wersji']);
+    assert.deepEqual(await lines(page), ['grows.txt  4.0 KB', 'README.md  1000 B', 'old.txt  nie ma w tej wersji']);
 
     // Another repository has a README.md too.
     await page.locator('.repos').getByText('landscape').click();
@@ -389,11 +389,11 @@ together('selection', () => {
     await waitForFiles(page, 'Hostile');
     await clickRow(page, 1);
     await clickRow(page, 3);
-    await check(page, [1, 3], ['README.md  1000 B', 'grows.txt  4,0 KB']);
+    await check(page, [1, 3], ['README.md  1000 B', 'grows.txt  4.0 KB']);
     mock.repos.get('garden').commitUpstream('Upstream news', { 'README.md': 2048, 'grows.txt': null, 'A.txt': 5 });
     await page.getByText('odśwież', { exact: true }).click();
     await waitForFiles(page, 'Upstream news');
-    await check(page, [2], ['README.md  2,0 KB', 'grows.txt  nie ma w tej wersji']);
+    await check(page, [2], ['README.md  2.0 KB', 'grows.txt  nie ma w tej wersji']);
   });
 
   test('„wyczyść” puts all files back', async (t) => {
@@ -405,7 +405,7 @@ together('selection', () => {
     await check(page, [], null);
     assert.equal(await listHeight(page), height, 'the list has its room back');
     await clickRow(page, 3);
-    await check(page, [3], ['grows.txt  4,0 KB']);
+    await check(page, [3], ['grows.txt  4.0 KB']);
     assert.deepEqual(problems, []);
   });
 
@@ -569,7 +569,7 @@ test('„kopiuj” puts all lines on the clipboard', async (t) => {
   await copyButton(page).click();
   await page.locator('.selection').getByText('skopiowano').waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
-    '− old.txt  2,9 KB\n~ grows.txt  1,0 KB → 4,0 KB\n+ docs/line↵break<U+0007>.txt  300 B');
+    '− old.txt  2.9 KB\n~ grows.txt  1.0 KB → 4.0 KB\n+ docs/line↵break<U+0007>.txt  300 B');
   await clickRow(page, indexOf('README.md'));
   assert.equal(await remark(page), '', 'the new line is not copied yet');
   await copyButton(page).focus();
@@ -587,7 +587,7 @@ for (const [kind, withoutClipboard] of Object.entries({
     const { mock, page, indexOf, problems } = await openGarden(shared, t);
     if (withoutClipboard) await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
     for (const name of ['README.md', 'empty.txt', 'src/new.mjs']) await clickRow(page, indexOf(name));
-    const text = 'README.md  1000 B\nempty.txt  0 B\nsrc/new.mjs  5,9 KB';
+    const text = 'README.md  1000 B\nempty.txt  0 B\nsrc/new.mjs  5.9 KB';
     await copyButton(page).click();
     await page.locator('.selection').getByText('naciśnij Ctrl+C').waitFor();
     const marked = await field(page).evaluate((area) => area === document.activeElement && area.value.slice(area.selectionStart, area.selectionEnd));
@@ -599,7 +599,7 @@ for (const [kind, withoutClipboard] of Object.entries({
 
     // Marked text in the field does not take the next click away.
     await clickRow(page, indexOf('grows.txt'));
-    assert.deepEqual(await lines(page), [...text.split('\n'), 'grows.txt  4,0 KB']);
+    assert.deepEqual(await lines(page), [...text.split('\n'), 'grows.txt  4.0 KB']);
     assert.equal(await remark(page), '');
     assert.deepEqual(problems, []);
   });

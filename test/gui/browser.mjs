@@ -65,6 +65,9 @@ export const SCALES = {
   liniowa: (size, max) => size / max,
 };
 
+// The edge of the header, where nothing reacts to the pointer; the panel is full of versions.
+export const pointAtNothing = (page) => page.mouse.move(800, 4);
+
 export const pickOption = (page, name) => page.locator('.options').getByText(name, { exact: true }).click();
 export const headerHeight = (page) => page.locator('header').evaluate((header) => header.clientHeight);
 
