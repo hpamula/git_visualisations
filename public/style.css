@@ -663,8 +663,16 @@ header {
   white-space: pre;
 }
 
+/* The subject gives way first, then the tags at the end; the date and the size stay. */
+.one-line .subject {
+  flex: 0 1000 auto;
+  min-width: 12ch;
+}
+
 .one-line .size {
-  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The picked files. They take room from the end of the list, so the bars do not move under the pointer. The

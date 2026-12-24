@@ -59,7 +59,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
   let bars = []; // of each file, see barsOf()
   let max = null; // the largest size in the list
   let pointed = -1; // index of the file whose name is in the header
-  let version = null; // { subject, details } of the version that is pointed at; goes before the file
+  let version = null; // { subject, details, names } of the version that is pointed at; goes before the file
   let extensions = [];
   const scopes = { commits: 'changes', groups: 'all' }; // by the kind of what is shown
   let place = null; // what the scroll position belongs to
@@ -146,7 +146,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
     const file = files[pointed];
     pointedName.className = version ? 'one-line' : '';
     pointedName.replaceChildren(...(version
-      ? [el('span', { class: 'subject' }, version.subject), el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
+      ? [el('span', { class: 'subject' }, version.subject), el('span', { class: 'size' }, `  ${[...version.details, ...version.names].join('  ')}`)]
       : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${factsText(file)}`)] : []));
   }
 
@@ -413,7 +413,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
       onDisplay(display());
     },
 
-    // The name of the version whose bar is pointed at: { subject, details }; null for none.
+    // The name of the version whose bar is pointed at: { subject, details, names }; null for none.
     showVersionName(name) {
       version = name;
       showName();
@@ -501,7 +501,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
       what.replaceChildren();
       facts.replaceChildren();
       options.hidden = true;
-      pointedLine.hidden = true;
+      pointedLine.hidden = viewChoice.value() !== 'bars'; // it still names the versions that are pointed at
+      room.textContent = '';
       selection.element.hidden = true;
       point(-1);
       files = [];

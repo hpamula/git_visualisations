@@ -36,8 +36,8 @@ function versionRow(version) {
   return row;
 }
 
-// Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { sha, subject, details } of
-// the version that is pointed at, null for none.
+// Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { sha, subject, details,
+// names } of // the version that is pointed at, null for none.
 export function createVersionList(onPick, onPoint) {
   const element = el('div', {
     class: 'versions', 'data-view': 'bars', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': strings.versions,
@@ -56,8 +56,8 @@ export function createVersionList(onPick, onPoint) {
   function showSize(row) {
     const isKnown = (sizes.get(row.dataset.sha) ?? null) !== null;
     row.lastElementChild.replaceChildren(...(isKnown ? [el('span', { class: 'part muted' })] : []));
-    const { subject, details } = nameOf(row);
-    row.setAttribute('aria-label', [subject, ...details].join(', '));
+    const { subject, details, names } = nameOf(row);
+    row.setAttribute('aria-label', [subject, ...names, ...details].join(', '));
   }
 
   function showLengths() {
@@ -73,7 +73,8 @@ export function createVersionList(onPick, onPoint) {
     const version = JSON.parse(contents.get(row));
     const size = sizes.get(version.sha);
     const sizeText = size === undefined ? [] : [size === null ? strings.unknownSize : formatSize(size)];
-    return { sha: version.sha, subject: visible(version.subject), details: [...detailsOf(version), ...sizeText] };
+    const [sha, date, ...names] = detailsOf(version);
+    return { sha: version.sha, subject: visible(version.subject), details: [sha, date, ...sizeText], names };
   }
 
   // ---- Pointing at a bar. As with files: rows that keys move under a resting pointer do not count.
