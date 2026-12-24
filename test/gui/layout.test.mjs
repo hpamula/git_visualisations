@@ -106,7 +106,7 @@ together('layout', () => {
         const { files } = repo.files(repo.head);
         checkRows(await measure(page), files, inOneVersion, 'log₂');
 
-        const facts = await page.locator('.facts').innerText();
+        const facts = await page.locator('header .facts').innerText();
         assert.match(facts, new RegExp(`${repo.head.slice(0, 8)}[^]*${files.length} plik[^]*największy plik: 20,0 MB`));
         assert.ok(await headerHeight(page) <= (width === 1440 ? 60 : 96), 'two lines, in a narrow window four');
 
@@ -146,7 +146,7 @@ together('layout', () => {
         assert.ok(from.startsWith(older.slice(0, 8)) && to.startsWith(repo.head.slice(0, 8)), 'older → newer');
         for (const status of ['added', 'removed', 'changed']) {
           const count = files.filter((file) => file.status === status).length;
-          assert.match(await page.locator(`.facts .${status}`).innerText(), new RegExp(`^.${count} `));
+          assert.match(await page.locator(`header .facts .${status}`).innerText(), new RegExp(`^.${count} `));
         }
 
         await pickOption(page, 'liniowa');
@@ -155,7 +155,7 @@ together('layout', () => {
         const all = await measure(page);
         checkRows(all, files, inComparison, 'liniowa');
         all.rows.forEach((row) => near(row.pathLeft - row.nameLeft, gap, 'the same gap without a sign'));
-        assert.match(await page.locator('.facts').innerText(), /największy plik: 20,0 MB/);
+        assert.match(await page.locator('header .facts').innerText(), /największy plik: 20,0 MB/);
         await pickOption(page, 'log₂');
         checkRows(await measure(page), files, inComparison, 'log₂');
         assert.deepEqual(problems, []);

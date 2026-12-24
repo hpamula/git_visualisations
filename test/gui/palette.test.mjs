@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { pickOption, readPixels, setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
+import {
+  openGarden, openGardenComparison, pickOption, readPixels, rowPlace, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+} from './browser.mjs';
 
 const shared = setUp();
 
@@ -14,6 +16,7 @@ const CUSTOM = {
   dark: ['#102030', '#fff0a0', '#a07050', '#ff00ff', '#123456', '#654321', '#ab00cd', '#00dcba', '#00ffcc', '#ff8800'],
   light: ['#f0ffe0', '#301050', '#907060', '#008080', '#456789', '#987654', '#bada55', '#c0ffee', '#5050ff', '#aa0055'],
 };
+const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
 const storage = (theme) => ({
   theme,
   colors: Object.fromEntries(THEMES.flatMap((name) => ROLES.map((role, i) => [`--${name}-${role}`, CUSTOM[name][i]]))),
@@ -21,11 +24,18 @@ const storage = (theme) => ({
 
 // With the letters taken away, no blended pixel is allowed: returns the colours of a screenshot.
 async function coloursWithoutText(page) {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(`*, *::selection { color: transparent !important; -webkit-text-fill-color: transparent !important;
       text-decoration: none !important; }`);
     document.adoptedStyleSheets = [sheet];
+    // A smoothed letter can leave a trace just outside its own box, so the whole page is painted again.
+    const root = document.documentElement;
+    const frames = () => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
+    root.style.backgroundColor = 'red';
+    await frames();
+    root.style.removeProperty('background-color');
+    await frames();
   });
   const { pixels } = await readPixels(page);
   await page.evaluate(() => { document.adoptedStyleSheets = []; });
@@ -76,6 +86,69 @@ together('palette', () => {
       });
     }
 
+    for (const [kind, palette] of Object.entries({ default: DEFAULTS, custom: CUSTOM })) {
+      test(`picked files keep to the palette: ${theme}, ${kind} colours`, async (t) => {
+        const { page, files } = await openGarden(shared, t, { theme, width: 900, storage: kind === 'custom' ? storage(theme) : undefined });
+        const [bg, fg, muted, accent] = palette[theme];
+        const check = async (state, expected) => {
+          const colours = await coloursWithoutText(page);
+          assert.deepEqual(colours.filter((colour) => !palette[theme].includes(colour)), [], state);
+          for (const colour of expected) assert.ok(colours.includes(colour), `${state}: ${colour} is missing`);
+        };
+        // Ten files, one with a very long name: the field scrolls both ways.
+        await page.locator('.file').evaluateAll((rows) => rows.slice(0, 10).forEach((row) => row.click()));
+        const field = page.locator('.selection textarea');
+        assert.ok(await field.evaluate((area) => area.scrollWidth > area.clientWidth && area.scrollHeight > area.clientHeight));
+        await check('bars', [bg, fg, muted]);
+        const parts = () => page.locator('.file').evaluateAll((rows) => rows.map((row) => (
+          [...row.querySelectorAll('.part')].flatMap((part) => ['', '::after'].map((box) => getComputedStyle(part, box).backgroundColor)))));
+        (await parts()).forEach(([colour], index) => {
+          if (files[index].size !== null) assert.equal(colour === rgb(fg), index < 10, files[index].path);
+        });
+
+        const style = await field.evaluate((area) => {
+          const { color, backgroundColor, fontFamily } = getComputedStyle(area);
+          const { color: caption, borderTopColor } = getComputedStyle(area.parentElement.firstChild);
+          return { color, backgroundColor, isMono: /monospace/.test(fontFamily), caption, borderTopColor, line: getComputedStyle(area.parentElement).borderTopColor };
+        });
+        assert.deepEqual(style, { color: rgb(fg), backgroundColor: rgb(bg), isMono: true, caption: rgb(muted), borderTopColor: rgb(muted), line: rgb(muted) });
+
+        await field.focus();
+        await page.keyboard.press('Control+a');
+        await check('marked text', [bg, fg, muted, accent]);
+        await page.locator('.selection button').first().focus();
+        await page.keyboard.press('Tab');
+        await check('a button with the focus', [bg, fg, muted, accent]);
+        await pickOption(page, 'nazwy');
+        await check('names', [bg, fg, muted]);
+        (await parts()).forEach((colours, index) => {
+          for (const colour of colours) assert.equal(colour === rgb(fg), index < 10, `${files[index].path}: the frame and its right wall`);
+        });
+      });
+    }
+
+    test(`picked rows on the screen: ${theme}`, async (t) => {
+      const { page, indexOf } = await openGardenComparison(shared, t, { theme });
+      const names = ['grows.txt', 'empty.txt', 'README.md']; // a difference, no bar, no change
+      for (const name of names) {
+        const { x, y } = await rowPlace(page, indexOf(name));
+        await page.mouse.click(x + 300, y);
+      }
+      await page.mouse.move(100, 500);
+      const { x, y } = await page.locator('.files').boundingBox();
+      const { width, pixels } = await readPixels(page, { x, y, width: 1000, height: 18 * 6 });
+      const [bg, fg] = DEFAULTS[theme];
+      const row = (name, line) => Array.from({ length: 1000 }, (_, column) => `#${pixels[(indexOf(name) * 6 + line) * width + column].toString(16).padStart(6, '0')}`);
+      const line = [fg, ...Array(9).fill(bg)];
+      assert.deepEqual(row('empty.txt', 2).slice(0, 10), line, 'a line stands for a file without a bar');
+      assert.deepEqual(row('README.md', 0).slice(0, 10), line);
+      assert.equal(row('README.md', 2)[5], fg);
+      const parts = await page.locator('.file').nth(indexOf('grows.txt')).locator('.part').count();
+      assert.equal(parts, 2);
+      assert.deepEqual([...new Set(row('grows.txt', 2))].sort(), [bg, fg].sort(), 'both parts have the colour of texts');
+      assert.ok(!row('shrinks.txt', 2).includes(fg), 'others keep their colours');
+    });
+
     test(`the password form keeps to the palette: ${theme}`, async (t) => {
       const { page } = await shared.open(t, { theme, logIn: false });
       await page.locator('input[type=password]').waitFor();
@@ -93,7 +166,6 @@ together('palette', () => {
       await versions(page).nth(3).locator('.check').click();
       await waitForFiles(page, '→');
       await page.getByText('wszystkie', { exact: true }).click();
-      const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
       const colours = Object.fromEntries(ROLES.map((role, index) => [role, rgb(DEFAULTS[theme][index])]));
       const expected = {
         '.facts .added': 'added', '.facts .removed': 'removed', '.facts .changed': 'accent',

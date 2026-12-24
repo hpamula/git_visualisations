@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  colorOf, headerHeight, inComparison, inOneVersion, pickOption, readPixels, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+  colorOf, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, readPixels, rowPlace, SCALES, setUp, together, THEMES,
+  versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -80,25 +81,7 @@ function checkBars({ width, height, rows }, files, expectedParts, scale, theme) 
 
 const pointedText = (page) => page.locator('.pointed > :first-child').innerText();
 const pointedRows = (page) => page.locator('.file').evaluateAll((rows) =>
-  rows.flatMap((row, index) => (row.getAttribute('aria-selected') === 'true' ? [index] : [])));
-const rowPlace = (page, index) => page.locator('.files').evaluate((list, i) => {
-  const { left, top } = list.getBoundingClientRect();
-  return { x: left, y: top - list.scrollTop + i * 6 + 3, right: left + list.clientWidth - 2 };
-}, index);
-
-async function openGardenComparison(t, options) {
-  const opened = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; }, ...options });
-  const { page, mock } = opened;
-  await waitForFiles(page, 'Hostile');
-  await page.getByText('nie udało się odświeżyć').waitFor(); // nothing will be drawn again by itself
-  await waitForFiles(page, 'Hostile');
-  await versions(page).nth(3).locator('.check').click();
-  await waitForFiles(page, '→');
-  await pickOption(page, 'wszystkie');
-  const repo = mock.repos.get('garden');
-  const { files } = repo.compare(repo.commits[0].sha, repo.head);
-  return { ...opened, files, indexOf: (path) => files.findIndex((file) => file.path === path) };
-}
+  rows.flatMap((row, index) => (row.id === 'pointed' ? [index] : [])));
 
 together('bars', () => {
   for (const theme of THEMES) {
@@ -174,7 +157,7 @@ together('bars', () => {
 
   for (const theme of THEMES) {
     test(`what is painted: ${theme}`, async (t) => {
-      const { page, indexOf } = await openGardenComparison(t, { theme });
+      const { page, indexOf } = await openGardenComparison(shared, t, { theme });
       const box = await page.locator('.files').boundingBox();
       const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 60, height: 18 * 6 });
       const column = (index, x) => Array.from({ length: 6 }, (_, y) => `#${pixels[(index * 6 + y) * width + x].toString(16).padStart(6, '0')}`);
@@ -200,7 +183,7 @@ together('bars', () => {
   }
 
   test('pointing with the mouse shows the full name, along the whole row', async (t) => {
-    const { page, files, indexOf, problems } = await openGardenComparison(t);
+    const { page, files, indexOf, problems } = await openGardenComparison(shared, t);
     const height = await headerHeight(page);
     const top = (await page.locator('.files').boundingBox()).y;
     const expected = {
@@ -271,7 +254,7 @@ together('bars', () => {
           document.querySelector('.files').dispatchEvent(new PointerEvent('pointerleave'));
           return [header.clientHeight, ...[...document.querySelectorAll('.file')].map((row) => {
             row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
-            return row.ariaSelected === 'true' ? header.clientHeight : 'not pointed at';
+            return row.id === 'pointed' ? header.clientHeight : 'not pointed at';
           })];
         });
         assert.deepEqual(heights, Array(paths.length + 1).fill(heights[0]), `${width} px`);

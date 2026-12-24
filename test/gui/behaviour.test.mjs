@@ -61,7 +61,7 @@ together('behaviour', () => {
     const details = page.locator('.version .details');
     assert.match(await details.nth(0).innerText(), /gałąź aside/);
     assert.match(await details.nth(1).innerText(), /[0-9a-f]{8}\s+\d\d\.\d\d\.\d{4} \d\d:\d\d\s+tag v2\.0\.0\s+tag v2\.0\.0-<i>rc<\/i>/);
-    assert.match(await page.locator('.facts').innerText(), /\d\d\.\d\d\.\d{4} \d\d:\d\d\s+<u>Mallory<\/u>\s+15 plików/);
+    assert.match(await page.locator('header .facts').innerText(), /\d\d\.\d\d\.\d{4} \d\d:\d\d\s+<u>Mallory<\/u>\s+15 plików/);
   });
 
   test('sizes that arrive late are asked for again', async (t) => {
@@ -120,6 +120,7 @@ together('behaviour', () => {
     await waitForFiles(page, 'Hostile');
     await page.getByText('kolory', { exact: true }).click();
     await page.locator('.swatch').first().click();
+    await page.locator('.file').first().click();
     await page.locator('.repos button').first().focus();
     const seen = new Set();
     for (let i = 0; i < 70; i += 1) {
@@ -132,7 +133,7 @@ together('behaviour', () => {
       seen.add(kind.trim());
       assert.match(outline, /rgb\(77, 163, 255\) solid 2px/, kind);
     }
-    for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', 'DIV  files bars']) {
+    for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', 'DIV  files bars', 'TEXTAREA textarea mono']) {
       assert.ok(seen.has(kind), `${kind} is reachable: ${[...seen]}`);
     }
   });
@@ -212,7 +213,7 @@ together('behaviour', () => {
     await title(page).filter({ hasText: subjectOf(mock, 'landscape', shas[8]) }).waitFor();
     await page.waitForTimeout(800);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[8]));
-    assert.match(await page.locator('.facts').innerText(), new RegExp(shas[8].slice(0, 8)));
+    assert.match(await page.locator('header .facts').innerText(), new RegExp(shas[8].slice(0, 8)));
 
     // The same for a slow repository.
     mock.delay('garden/versions', 600);
@@ -443,6 +444,8 @@ together('behaviour', () => {
     await waitForFiles(page, /./);
     await page.getByText('kolory', { exact: true }).click();
     await page.locator('.swatch').first().click();
+    await page.locator('.file').first().click();
+    await page.locator('.selection').getByText('kopiuj', { exact: true }).click();
     assert.equal(await page.locator('body [title], select, dialog, [popover], input[type=color], body [style*=url]').count(), 0);
     const positioned = await page.evaluate(() => [...document.querySelectorAll('body *')]
       .filter((element) => getComputedStyle(element).position === 'fixed' || getComputedStyle(element).animationName !== 'none').length);
