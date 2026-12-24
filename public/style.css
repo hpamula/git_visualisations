@@ -666,6 +666,7 @@ header {
 /* Bars alone. A row is a bar of 5 px and 1 px below it, and reacts to the pointer along its whole width. */
 .bars {
   overflow-x: hidden;
+  user-select: none;
 }
 
 .bars .file {

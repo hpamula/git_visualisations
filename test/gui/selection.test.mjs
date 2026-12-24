@@ -109,6 +109,16 @@ together('selection', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('a click that slips marks no invisible text', async (t) => {
+    const { page } = await openGarden(shared, t);
+    const { x, y } = await rowPlace(page, 3);
+    await page.mouse.move(x + 100, y + 2);
+    await page.mouse.down();
+    await page.mouse.move(x + 101, y + 3);
+    await page.mouse.up();
+    assert.equal(await page.evaluate(() => String(getSelection())), '');
+  });
+
   test('quick clicks and clicks with Shift are not lost', async (t) => {
     const { page, indexOf } = await openGarden(shared, t);
     const { x, y } = await rowPlace(page, indexOf('README.md'));
