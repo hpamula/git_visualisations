@@ -201,6 +201,7 @@ export function createVersionList(onPick, onPoint) {
     },
 
     setSelected,
+    pointAtNone: () => point(null),
 
     setSizes(list) {
       for (const { sha, size } of list) {

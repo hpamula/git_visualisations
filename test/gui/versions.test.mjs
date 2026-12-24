@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, pickOption, pointAtNothing, rowPlace, SCALES, selectedShas, setUp, subjectOf, together, versions, waitForFiles,
+  openGarden, pickOption, pointAtNothing, readPixels, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES, together, versions,
+  waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -255,6 +256,36 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('the line in the header names what was pointed at last', async (t) => {
+    const { mock, page, problems } = await openGarden(shared, t);
+    await barsAreThere(page);
+    // With keys: a file, then a version, which is opened.
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await pointedText(page), 'README.md  1000 B');
+    await versions(page).first().focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await waitForFiles(page, 'Zmień');
+    assert.match(await pointedText(page), /^Zmień .* 34\.3 KB$/);
+    // The mouse on a file, the focus still on a version; sizes that come do not change the line.
+    const { x, y } = await rowPlace(page, 1);
+    await page.mouse.move(x + 300, y);
+    assert.equal(await pointedText(page), 'empty.txt  0 B');
+    mock.failRefresh = false;
+    mock.repos.get('garden').commitUpstream('News', { 'news.txt': 5 });
+    await page.getByText('odśwież', { exact: true }).evaluate((button) => button.click());
+    await page.waitForFunction(() => document.querySelectorAll('.version .part').length === 3 && document.querySelectorAll('.version').length === 5);
+    assert.equal(await pointedText(page), 'empty.txt  0 B');
+    // From the file straight to the version with the focus.
+    const place = await versions(page).nth(3).boundingBox();
+    await page.mouse.move(place.x + 200, place.y + 3);
+    assert.match(await pointedText(page), /^Zmień /);
+    assert.deepEqual(problems, []);
+  });
+
   test('two versions are chosen with the dot, or with Ctrl and a click anywhere on the row', async (t) => {
     const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     const shas = mock.repos.get('landscape').versions().versions.map(({ sha }) => sha);
@@ -484,6 +515,91 @@ together('bars of versions', () => {
     assert.ok(list.height >= 80 && note.top >= list.bottom && settings.bottom <= 500);
   });
 
+  for (const theme of THEMES) test(`a version without a bar is marked when it is pointed at: ${theme}`, async (t) => {
+    const { page } = await shared.open(t, {
+      theme,
+      address: '#repo=meadow',
+      prepare: (server) => {
+        server.failRefresh = true;
+        const repo = server.repos.get('meadow');
+        repo.commit('Nothing', {});
+        repo.commit('Unknown', { 'a.bin': 1 }, { unknown: ['a.bin'] });
+        repo.commit('Known', { 'a.bin': 5000 });
+      },
+    });
+    await waitForFiles(page, 'Known');
+    await barsAreThere(page);
+    const fg = theme === 'dark' ? 0xe8e8e8 : 0x1a1a1a;
+    const marks = async (index) => { // the pixels at the place where bars begin
+      const { x, y } = await versions(page).nth(index).boundingBox();
+      return [...(await readPixels(page, { x: x + 33, y, width: 3, height: 5 })).pixels].map((pixel) => pixel === fg);
+    };
+    const line = Array(5).fill([false, true, false]).flat();
+    for (const index of [1, 2]) {
+      await pointAtNothing(page);
+      assert.deepEqual(await marks(index), Array(15).fill(false));
+      await versions(page).nth(index).hover();
+      assert.deepEqual(await marks(index), line, `version ${index}, mouse`);
+      await pointAtNothing(page);
+      await versions(page).nth(index - 1).focus();
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await marks(index), line, `version ${index}, keyboard`);
+      await page.evaluate(() => document.activeElement.blur());
+    }
+  });
+
+  test('a version opened in a clone without file contents gets its bar at once', async (t) => {
+    const { mock, page, problems } = await openGarden(shared, t);
+    const note = page.locator('.note');
+    await note.filter({ hasText: '1 z 4 wersji' }).waitFor();
+    const garden = mock.repos.get('garden');
+    garden.find(garden.head).unknown = []; // the server fetches the contents when the version is opened
+    await versions(page).nth(2).click();
+    await waitForFiles(page, 'Zmień');
+    await versions(page).nth(0).click();
+    await waitForFiles(page, 'Hostile');
+    await versions(page).nth(0).locator('.part').waitFor({ state: 'attached' });
+    assert.equal(await note.isVisible(), false);
+    assert.match(await versions(page).nth(0).getAttribute('aria-label'), /, 51\.4 KB$/);
+    assert.match(await page.locator('header .facts').innerText(), /całe repo: 51\.4 KB/);
+    assert.deepEqual(problems, []);
+  });
+
+  test('also when it was opened before the sizes came, and they are asked for only when something may be new', async (t) => {
+    const { mock, page } = await shared.open(t, { address: '#repo=meadow', prepare: (server) => { server.failRefresh = true; } });
+    await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
+    mock.requests.length = 0;
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    await page.route('**/garden/sizes', async (route) => { // an answer that is on its way while files are fetched
+      const response = await route.fetch();
+      await held;
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await page.locator('.repos').getByText('garden').click();
+    await waitForFiles(page, 'Hostile');
+    const asked = () => mock.requests.filter((request) => request.endsWith('/sizes')).length;
+    assert.equal(asked(), 1);
+    const garden = mock.repos.get('garden');
+    garden.find(garden.head).unknown = [];
+    await versions(page).nth(2).click();
+    await waitForFiles(page, 'Zmień');
+    await versions(page).nth(0).click();
+    await waitForFiles(page, 'Hostile');
+    assert.equal(asked(), 1);
+    release();
+    await versions(page).nth(0).locator('.part').waitFor({ state: 'attached' });
+    assert.equal(asked(), 2);
+    await versions(page).nth(3).click();
+    await waitForFiles(page, 'Start');
+    await versions(page).nth(1).locator('.check').click();
+    await waitForFiles(page, '→');
+    await page.goBack();
+    await waitForFiles(page, 'Start');
+    await page.waitForTimeout(100);
+    assert.equal(asked(), 2, 'all sizes are known, and the versions are the same');
+  });
+
   test('without any known size there are no bars, and everything else works', async (t) => {
     const { page, problems } = await openGarden(shared, t, {
       prepare: (server) => {
@@ -499,18 +615,23 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
-  test('when sizes cannot be had, the list works without them and nothing is reported', async (t) => {
-    const { page, problems } = await openGarden(shared, t, {
+  test('when sizes cannot be had, the list works without them and says why there are no bars', async (t) => {
+    const { mock, page, problems } = await openGarden(shared, t, {
       prepare: (server) => {
         server.failRefresh = true;
         server.fail('/sizes', 500, 'internal');
       },
     });
     assert.equal(await page.locator('.version .part').count(), 0);
-    assert.equal(await note(page), null);
+    assert.match(await page.locator('.note').innerText(), /błąd serwera/);
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
     assert.match(await pointedText(page), /^Zmień .* {2}\d\d\.\d\d\.\d{4} \d\d:\d\d$/, 'nothing about the size');
+    mock.fail('/sizes');
+    mock.failRefresh = false;
+    await page.getByText('odśwież', { exact: true }).click();
+    await barsAreThere(page);
+    assert.doesNotMatch(await page.locator('.note').innerText(), /błąd/);
     assert.deepEqual(problems, []);
   });
 
@@ -613,5 +734,18 @@ together('the size of the whole repository in the header', () => {
     await waitForFiles(page, 'Zmień');
     assert.ok((await facts(page)).includes(`całe repo: ${inWords(35860 - 700)}`));
     assert.ok(!(await facts(page)).some((text) => text.includes('bez znanej wielkości')), 'gone with the last of them');
+  });
+
+  test('an unknown file that did not change is counted in a comparison, too', async (t) => {
+    const { page } = await openGarden(shared, t, {
+      prepare: (server) => { server.failRefresh = true; server.repos.get('garden').commit('Hostile, continued', { 'README.md': 1100 }); },
+    });
+    await versions(page).nth(1).locator('.check').click();
+    await waitForFiles(page, '→');
+    for (const scope of ['różnice', 'wszystkie']) {
+      await pickOption(page, scope);
+      assert.ok((await facts(page))[3].startsWith('całe repo: co najmniej'));
+      assert.ok((await facts(page)).includes('bez znanej wielkości: 1 plik, brak treści w klonie'), scope);
+    }
   });
 });

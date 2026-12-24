@@ -163,7 +163,7 @@ together('shortcuts', () => {
       [name.textContent, [...name.nextElementSibling.querySelectorAll('dt')].map((key) => [key.textContent, key.nextElementSibling.textContent])]))));
     assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([name, keys]) => [name, keys.map(([key]) => key)])), {
       'pliki, w widoku pasków': ['↑ ↓', 'PgUp PgDn', 'Home End', 'Enter, spacja'],
-      wersje: ['↑ ↓', 'Home End', 'Enter', 'spacja', 'Ctrl + klik'],
+      wersje: ['↑ ↓', 'Home End', 'Enter', 'spacja', 'Ctrl albo Shift + klik'],
       wszędzie: ['Esc', 'Tab'],
     });
     const lines = await page.locator('.shortcuts :is(dt, dd)').evaluateAll((all) => all.map((element) => {
@@ -173,6 +173,25 @@ together('shortcuts', () => {
     lines.forEach(({ text, cut, right }) => assert.ok(text && !cut && right <= 320, text));
     for (let i = 0; i < lines.length; i += 2) {
       assert.ok(lines[i].top === lines[i + 1].top && lines[i].right <= lines[i + 1].left, `${lines[i].text}: side by side`);
+    }
+  });
+
+  test('what the list says about versions is true', async (t) => {
+    const { mock, page } = await openGarden(shared, t);
+    await button(page, 'skróty').click();
+    const actions = await page.locator('.shortcuts h2:text-is("wersje") + dl dd').allInnerTexts();
+    assert.deepEqual(actions, ['nowsza, starsza wersja', 'najnowsza, najstarsza wersja', 'pokaż wersję', 'dodaj do porównania albo usuń', 'to samo myszą']);
+    const shas = mock.repos.get('garden').versions().versions.map(({ sha }) => sha); // from the newest
+    const after = async (key) => {
+      await page.keyboard.press(key);
+      return shas.indexOf(await page.evaluate(() => document.activeElement.dataset.sha));
+    };
+    await versions(page).nth(1).focus();
+    assert.deepEqual([await after('ArrowUp'), await after('ArrowDown'), await after('End'), await after('Home')], [0, 1, 3, 0]);
+    for (const modifier of ['Control', 'Shift']) {
+      await versions(page).nth(2).click({ modifiers: [modifier], position: { x: 200, y: 3 } });
+      assert.deepEqual(await selectedShas(page), [shas[0], shas[2]], modifier);
+      await versions(page).nth(0).click({ position: { x: 200, y: 3 } });
     }
   });
 

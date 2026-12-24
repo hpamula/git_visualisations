@@ -45,9 +45,10 @@ function totalSize(files, side) {
   return { bytes: sizes.reduce((sum, size) => sum + size, 0), isComplete: !sizes.includes(null) };
 }
 
-// `onDisplay` is told about every change of the view, the scale and the height of bars.
-// `onFiles` gets the paths whose commits are of interest: of the file that is pointed at, or else of those picked.
-export function createView(element, onDisplay, onFiles) {
+// `onDisplay` is told about every change of the view, the scale and the height of bars, `onPoint` when the
+// pointer or a key comes to a file. `onFiles` gets the paths whose commits are of interest: of the file that
+// is pointed at, or else of those picked.
+export function createView(element, { onDisplay, onPoint, onFiles }) {
   let shown = null; // { files, comparison, versions } on the screen; the versions from the newest
   let history = null; // which commits changed which files, once it is known
   let isRated = false; // whether rows have the second bar, with the frequency of changes
@@ -56,6 +57,7 @@ export function createView(element, onDisplay, onFiles) {
   let rows = []; // their elements
   let bars = []; // { indent, value } of each, in the view of bars
   let pointed = -1; // index of the file whose name is in the header
+  let version = null; // { subject, details } of the version that is pointed at; goes before the file
   let extensions = [];
   let scope = 'changes';
   let place = null; // what the scroll position belongs to
@@ -127,7 +129,7 @@ export function createView(element, onDisplay, onFiles) {
   }
   setHeight(Number(recall('height')) || HEIGHT.default);
 
-  function showName(version = null) {
+  function showName() {
     const file = files[pointed];
     pointedName.className = version ? 'one-line' : '';
     pointedName.replaceChildren(...(version
@@ -240,7 +242,7 @@ export function createView(element, onDisplay, onFiles) {
     const value = (size) => scales[scaleChoice.value()](size, max);
     scopeChoice.set(scope);
     largestText.textContent = max === null ? '' : strings.largest(max);
-    const unknown = files.filter((file) => !parts(file)).length;
+    const unknown = all.filter((file) => !parts(file)).length; // as the size of the repository, also of those not listed
     unknownText.textContent = unknown ? strings.unknownSizes(unknown) : '';
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
 
@@ -273,19 +275,24 @@ export function createView(element, onDisplay, onFiles) {
     if (before !== undefined) point(files.findIndex((file) => file.path === before));
   }
 
+  function pointAt(index) {
+    point(index);
+    if (index >= 0) onPoint();
+  }
+
   // ---- Pointing at a bar. When keys scroll the list, the bars move under a resting pointer, and the
   // browser reports that too; until the pointer itself moves, it does not count.
 
   let byKeys = false;
-  const pointAt = (event) => point(rows.indexOf(event.target.closest('.file')));
-  list.addEventListener('pointerover', (event) => { if (!byKeys) pointAt(event); });
+  const pointFrom = (event) => pointAt(rows.indexOf(event.target.closest('.file')));
+  list.addEventListener('pointerover', (event) => { if (!byKeys) pointFrom(event); });
   list.addEventListener('pointermove', (event) => {
-    if (byKeys) pointAt(event);
+    if (byKeys) pointFrom(event);
     byKeys = false;
   });
   list.addEventListener('pointerdown', (event) => {
     byKeys = false;
-    pointAt(event);
+    pointFrom(event);
   });
   list.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
   list.addEventListener('pointerleave', (event) => {
@@ -320,7 +327,7 @@ export function createView(element, onDisplay, onFiles) {
     const first = Math.ceil(list.scrollTop / step()); // the first arrow points at the top of what is seen
     const target = pointed < 0 && !isJump ? first : pointed + steps[event.key];
     const index = Math.min(Math.max(target, 0), files.length - 1);
-    point(index);
+    pointAt(index);
     reveal(index);
   });
 
@@ -360,7 +367,10 @@ export function createView(element, onDisplay, onFiles) {
     },
 
     // The name of the version whose bar is pointed at: { subject, details }; null for none.
-    showVersionName: showName,
+    showVersionName(name) {
+      version = name;
+      showName();
+    },
 
     // Which commits changed which files; null when it is not known yet.
     setHistory(next) {

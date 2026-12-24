@@ -525,10 +525,14 @@ header {
 .options {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 24px;
+  gap: 0 16px;
   margin-left: auto;
   white-space: nowrap;
   color: var(--muted);
+}
+
+.options .choice {
+  gap: 8px;
 }
 
 /* Only the subject gives way, the SHA is always whole. */
@@ -778,9 +782,11 @@ header {
   background-color: var(--fg);
 }
 
-/* The row that is pointed at, and those that are picked. The line at the start shows also a file that has no bar. */
+/* The row that is pointed at, and those that are picked. The line at the start shows also a file or a version that has
+   no bar. */
 #pointed::before,
-.bars .picked::before {
+.bars .picked::before,
+.version.aimed .total::before {
   content: '';
   flex: none;
   width: 1px;

@@ -76,6 +76,7 @@ test('the size of the whole repository, and what is not known about it', () => {
   assert.equal(whole([1536, true]), 'całe repo: 1.5 KB');
   assert.equal(whole([0, false]), 'całe repo: co najmniej 0 B');
   assert.equal(whole([1024 ** 2, true], [1024, false]), 'całe repo: 1.0 MB → co najmniej 1.0 KB');
+  assert.equal(strings.unknownSizes(1), 'bez znanej wielkości: 1 plik, brak treści w klonie');
   assert.match(strings.unknownSizes(3), /^bez znanej wielkości: 3 pliki, /);
   assert.match(strings.unknownSizes(12), /^bez znanej wielkości: 12 plików, /);
   assert.match(strings.unknownVersions(3, 40), /^bez znanej wielkości: 3 z 40 wersji, /);

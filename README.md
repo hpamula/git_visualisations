@@ -27,7 +27,7 @@ The interface is in Polish; all its texts are in `public/strings.mjs`.
   that shows the size of the whole repository in that version; the largest version takes the
   full width. Point at a bar, or move with the arrow keys, to see its subject, date, tags and
   size in the header. Click a version to see its files; click the dot on the left of another
-  one, or click it with Ctrl, to compare the two.
+  one, or click it with Ctrl or Shift, to compare the two.
 - In the middle one thin bar per file, in the order of directories and indented by depth.
   Its length shows the size, on a base-2 logarithmic or a linear scale. All bars shown share
   one unit, chosen so that the one reaching furthest ends at the right edge; lengths can be
@@ -83,7 +83,7 @@ git clone --filter=blob:none --no-checkout <url>
 
 The sizes of whole versions are counted only from what the clone already has; nothing is
 fetched for them. In a clone without file contents a version therefore has no bar until all
-its files are there, usually because it was opened. A note next to the list says how many
+its files are there, usually because it was opened. A note below the list says how many
 versions have no known size, and the header how many files. A full clone has all the sizes
 from the start.
 
