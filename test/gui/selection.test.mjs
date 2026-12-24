@@ -83,6 +83,18 @@ together('selection', () => {
     await check(page, [indexOf('README.md')], ['README.md  1000 B']);
   });
 
+  test('quick clicks and clicks with Shift are not lost', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t);
+    const { x, y } = await rowPlace(page, indexOf('README.md'));
+    await page.mouse.dblclick(x + 300, y);
+    await check(page, [], null);
+    await clickRow(page, indexOf('README.md'));
+    await page.keyboard.down('Shift');
+    await clickRow(page, indexOf('grows.txt'));
+    await page.keyboard.up('Shift');
+    await check(page, [indexOf('README.md'), indexOf('grows.txt')], ['README.md  1000 B', 'grows.txt  4,0 KB']);
+  });
+
   test('a tap picks a file', async (t) => {
     const { page, indexOf } = await openGarden(shared, t, { touch: true, width: 900 });
     for (const name of ['README.md', 'grows.txt']) {
@@ -113,6 +125,33 @@ together('selection', () => {
     for (const index of [readme, empty]) await clickRow(page, index, { height: NAMES });
     await check(page, [unknown, grows], all.slice(2));
     assert.deepEqual(problems, []);
+  });
+
+  test('names: a click on marked text picks the file, a double click marks a word and leaves the file as it was', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t, { view: 'names' });
+    const readme = indexOf('README.md');
+    const { x, y, width } = await page.locator('.base').nth(readme).boundingBox();
+    const marked = () => page.evaluate(() => String(getSelection()));
+    await page.mouse.move(x + 1, y + 9);
+    await page.mouse.down();
+    await page.mouse.move(x + width - 1, y + 9, { steps: 5 });
+    await page.mouse.up();
+    assert.equal(await marked(), 'README.md');
+    await check(page, [], null);
+    await page.waitForTimeout(600); // the next click is not a double one
+    await page.mouse.click(x + 20, y + 9);
+    await check(page, [readme], ['README.md  1000 B']);
+
+    await page.locator('.files').focus();
+    await page.keyboard.press('Control+a');
+    assert.match(await marked(), /README\.md/);
+    await clickRow(page, indexOf('empty.txt'), { height: NAMES });
+    await check(page, [readme, indexOf('empty.txt')], ['README.md  1000 B', 'empty.txt  0 B']);
+
+    await page.waitForTimeout(600);
+    await page.mouse.dblclick(x + 20, y + 9);
+    assert.match(await marked(), /^README/);
+    await check(page, [readme, indexOf('empty.txt')], ['empty.txt  0 B', 'README.md  1000 B']);
   });
 
   test('Enter and Space pick the file pointed at', async (t) => {

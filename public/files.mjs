@@ -100,8 +100,11 @@ export function createView(element) {
     showSelection();
   }
 
+  let pressed = null; // the last pointerdown
+  const isDragged = (event) => pressed && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 3;
+
   list.addEventListener('click', (event) => {
-    if (!getSelection().isCollapsed) return; // a part of a name was marked with the mouse, to be copied
+    if (isDragged(event) && !getSelection().isCollapsed) return; // a part of a name was marked, to be copied
     pick(rows.indexOf(event.target.closest('.file')));
   });
 
@@ -161,6 +164,7 @@ export function createView(element) {
     byKeys = false;
   });
   list.addEventListener('pointerdown', (event) => {
+    pressed = event;
     byKeys = false;
     pointAt(event);
   });
