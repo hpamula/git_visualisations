@@ -34,13 +34,15 @@ function totalSize(files, side) {
   return { bytes: sizes.reduce((sum, size) => sum + size, 0), isComplete: !sizes.includes(null) };
 }
 
-// `onDisplay` is told about every change of the view and the scale.
-export function createView(element, onDisplay) {
+// `onDisplay` is told about every change of the view and the scale, `onPoint` when the pointer or a key
+// comes to a file.
+export function createView(element, onDisplay, onPoint) {
   let shown = null; // { files, comparison } on the screen
   let files = []; // those of them that are in the list
   let rows = []; // their elements
   let bars = []; // { indent, value } of each, in the view of bars
   let pointed = -1; // index of the file whose name is in the header
+  let version = null; // { subject, details } of the version that is pointed at; goes before the file
   let extensions = [];
   let scope = 'changes';
   let place = null; // what the scroll position belongs to
@@ -87,7 +89,7 @@ export function createView(element, onDisplay) {
     pointedLine);
   const list = el('div', { class: 'files', tabindex: '0' });
 
-  function showName(version = null) {
+  function showName() {
     const file = files[pointed];
     pointedName.className = version ? 'one-line' : '';
     pointedName.replaceChildren(...(version
@@ -198,19 +200,24 @@ export function createView(element, onDisplay) {
     if (before !== undefined) point(files.findIndex((file) => file.path === before));
   }
 
+  function pointAt(index) {
+    point(index);
+    if (index >= 0) onPoint();
+  }
+
   // ---- Pointing at a bar. When keys scroll the list, the bars move under a resting pointer, and the
   // browser reports that too; until the pointer itself moves, it does not count.
 
   let byKeys = false;
-  const pointAt = (event) => { if (list.dataset.view === 'bars') point(rows.indexOf(event.target.closest('.file'))); };
-  list.addEventListener('pointerover', (event) => { if (!byKeys) pointAt(event); });
+  const pointFrom = (event) => { if (list.dataset.view === 'bars') pointAt(rows.indexOf(event.target.closest('.file'))); };
+  list.addEventListener('pointerover', (event) => { if (!byKeys) pointFrom(event); });
   list.addEventListener('pointermove', (event) => {
-    if (byKeys) pointAt(event);
+    if (byKeys) pointFrom(event);
     byKeys = false;
   });
   list.addEventListener('pointerdown', (event) => {
     byKeys = false;
-    pointAt(event);
+    pointFrom(event);
   });
   list.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
   list.addEventListener('pointerleave', (event) => {
@@ -244,7 +251,7 @@ export function createView(element, onDisplay) {
     const first = Math.ceil(list.scrollTop / ROW.bars); // the first arrow points at the top of what is seen
     const target = pointed < 0 && !isJump ? first : pointed + steps[event.key];
     const index = Math.min(Math.max(target, 0), files.length - 1);
-    point(index);
+    pointAt(index);
     reveal(index);
   });
 
@@ -270,7 +277,10 @@ export function createView(element, onDisplay) {
     display,
 
     // The name of the version whose bar is pointed at: { subject, details }; null for none.
-    showVersionName: showName,
+    showVersionName(name) {
+      version = name;
+      showName();
+    },
 
     // Files stay picked for as long as the repository is the same.
     setRepo(repo) {

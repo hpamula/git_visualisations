@@ -48,7 +48,7 @@ document.getElementById('panel').append(
   repoBox, refreshRow, versionList.element, sizesNote, colors.body, shortcuts.body,
   el('div', { class: 'settings' }, themes.element, shortcuts.toggle, colors.toggle));
 
-const view = createView(document.getElementById('view'), versionList.setDisplay);
+const view = createView(document.getElementById('view'), versionList.setDisplay, versionList.pointAtNone);
 versionList.setDisplay(view.display());
 
 // ---- Requests: a newer one of the same kind cancels the older, so a late answer never wins

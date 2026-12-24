@@ -255,6 +255,36 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('the line in the header names what was pointed at last', async (t) => {
+    const { mock, page, problems } = await openGarden(shared, t);
+    await barsAreThere(page);
+    // With keys: a file, then a version, which is opened.
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await pointedText(page), 'README.md  1000 B');
+    await versions(page).first().focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await waitForFiles(page, 'Zmień');
+    assert.match(await pointedText(page), /^Zmień .* 34\.3 KB$/);
+    // The mouse on a file, the focus still on a version; sizes that come do not change the line.
+    const { x, y } = await rowPlace(page, 1);
+    await page.mouse.move(x + 300, y);
+    assert.equal(await pointedText(page), 'empty.txt  0 B');
+    mock.failRefresh = false;
+    mock.repos.get('garden').commitUpstream('News', { 'news.txt': 5 });
+    await page.getByText('odśwież', { exact: true }).evaluate((button) => button.click());
+    await page.waitForFunction(() => document.querySelectorAll('.version .part').length === 3 && document.querySelectorAll('.version').length === 5);
+    assert.equal(await pointedText(page), 'empty.txt  0 B');
+    // From the file straight to the version with the focus.
+    const place = await versions(page).nth(3).boundingBox();
+    await page.mouse.move(place.x + 200, place.y + 3);
+    assert.match(await pointedText(page), /^Zmień /);
+    assert.deepEqual(problems, []);
+  });
+
   test('two versions are chosen with the dot, or with Ctrl and a click anywhere on the row', async (t) => {
     const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     const shas = mock.repos.get('landscape').versions().versions.map(({ sha }) => sha);
