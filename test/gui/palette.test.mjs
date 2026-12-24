@@ -189,11 +189,16 @@ together('palette', () => {
 
   test('colours are named after the extensions they stand for, and old choices survive', async (t) => {
     const saved = { theme: 'dark', colors: { '--dark-accent': '#ff00ff', '--dark-added': '#00ffff' } }; // from six colours
-    const { mock, page, problems } = await shared.open(t, { storage: saved, prepare: (server) => { server.extensions = ['txt', '<b>', 'css']; } });
+    const long = 'long'.repeat(30);
+    const { mock, page, problems } = await shared.open(t, {
+      storage: saved, prepare: (server) => { server.extensions = ['txt', '<b>', 'css', long]; },
+    });
     await waitForFiles(page, /./);
     await page.getByText('kolory', { exact: true }).click();
     assert.deepEqual(await page.locator('.color:not(.heading) > span').allInnerTexts(), ['tło', 'tekst', 'przygaszony',
-      'akcent, .txt', '.<b>', '.css', 'rozszerzenie 4', 'rozszerzenie 5', 'dodane', 'usunięte']);
+      'akcent, .txt', '.<b>', '.css', `.${long}`, 'rozszerzenie 5', 'dodane', 'usunięte']);
+    const columns = await page.locator('.color:not(.heading)').evaluateAll((rows) => rows.map((row) => row.lastChild.getBoundingClientRect().right));
+    assert.deepEqual(new Set(columns), new Set([columns[0]]), 'a long extension does not push the fields away');
     const values = await page.locator('.color input').evaluateAll((inputs) => inputs.map((input) => input.value));
     const dark = values.filter((_, index) => index % 2 === 0);
     assert.deepEqual(dark, DEFAULTS.dark.with(3, '#ff00ff').with(8, '#00ffff'));

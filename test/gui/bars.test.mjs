@@ -190,6 +190,12 @@ together('bars', () => {
       assert.deepEqual(column(indexOf('src/a/b/c/deep.mjs'), 4 * INDENT - 5), full(bg));
       assert.deepEqual(column(indexOf('src/index.mjs'), INDENT), thin(ext2), 'the second extension, unchanged');
       assert.deepEqual(column(indexOf('empty.txt'), 0), full(bg), 'an empty file has no bar');
+
+      const empty = await rowPlace(page, indexOf('empty.txt'));
+      await page.mouse.move(empty.x + 200, empty.y);
+      const marked = await readPixels(page, { x: box.x, y: box.y + indexOf('empty.txt') * 6, width: 60, height: 6 });
+      const fg = theme === 'dark' ? 0xe8e8e8 : 0x1a1a1a;
+      assert.deepEqual(Array.from(marked.pixels.subarray(0, 2)), [fg, parseInt(bg.slice(1), 16)], 'a line marks its place');
     });
   }
 
@@ -242,6 +248,73 @@ together('bars', () => {
     assert.equal(await headerHeight(page), height);
     assert.equal(await page.locator('.pointed img').count(), 0);
     assert.deepEqual(problems, []);
+  });
+
+  // Names that leave gaps at the ends of lines: wide characters, and signs that usually do not begin a line.
+  for (const [kind, paths] of Object.entries({
+    ASCII: ['packages/website/src/components/navigation/sidebar/collapsible section  header.t s',
+      'app/(shop)/[locale]/products/[[...slug]]/(..)gallery/[id]/[[...rest]]/page-of-one-photo.tsx'],
+    'wide characters': ['packages/website/src/components/navigation/sidebar/collapsible-section-header.tsx',
+      'docs/guide/開発者向けドキュメント/インストール手順と設定方法について/はじめにお読みください/最初の一歩.md'],
+  })) {
+    test(`the header keeps its height for any name at any width: ${kind}`, async (t) => {
+      const { page } = await shared.open(t, {
+        address: '#repo=meadow',
+        prepare: ({ repos }) => repos.get('meadow').commit('Long names', Object.fromEntries(paths.map((path) => [path, 1000]))),
+      });
+      await waitForFiles(page, 'Long names');
+      await page.locator('.refresh span').filter({ hasText: /^stan z/ }).waitFor();
+      for (let width = 480; width <= 1280; width += 7) { // a character at a time
+        await page.setViewportSize({ width, height: 900 });
+        const heights = await page.evaluate(() => {
+          const header = document.querySelector('header');
+          document.querySelector('.files').dispatchEvent(new PointerEvent('pointerleave'));
+          return [header.clientHeight, ...[...document.querySelectorAll('.file')].map((row) => {
+            row.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+            return row.ariaSelected === 'true' ? header.clientHeight : 'not pointed at';
+          })];
+        });
+        assert.deepEqual(heights, Array(paths.length + 1).fill(heights[0]), `${width} px`);
+      }
+    });
+  }
+
+  test('nothing moves while files are loading', async (t) => {
+    const { mock, page } = await shared.open(t);
+    await waitForFiles(page, /./);
+    await page.locator('.refresh span').filter({ hasText: /^stan z/ }).waitFor();
+    const places = () => page.evaluate(() => ['.files', '.options'].map((name) => {
+      const { top, right } = document.querySelector(name).getBoundingClientRect();
+      return [top, right];
+    }));
+    mock.delay('/files/', 150);
+    mock.delay('/compare/', 150);
+    const check = async (width, target) => {
+      await page.setViewportSize({ width, height: 900 });
+      const before = await places();
+      await target.click();
+      await page.getByText('wczytuję…').waitFor();
+      assert.deepEqual(await places(), before, `${width} px`);
+      await waitForFiles(page, /./);
+      assert.deepEqual(await places(), before, `${width} px, afterwards`);
+    };
+    for (const [index, width] of [900, 960, 1100, 1440].entries()) await check(width, versions(page).nth(1 + index));
+    await versions(page).nth(6).locator('.check').click();
+    await waitForFiles(page, '→');
+    for (const [index, width] of [900, 1060, 1100, 1440].entries()) await check(width, versions(page).nth(8 + 2 * index).locator('.check'));
+  });
+
+  test('in a low window the name is still in sight', async (t) => {
+    const { page } = await shared.open(t, { address: '#repo=garden', width: 640 });
+    await page.setViewportSize({ width: 640, height: 400 });
+    await waitForFiles(page, 'Hostile');
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    const { top, bottom, list } = await page.evaluate(() => {
+      const box = document.querySelector('.pointed > *').getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, list: document.querySelector('.files').getBoundingClientRect().top };
+    });
+    assert.ok(top > 0 && bottom <= list && list < 380, `${top} ${bottom} ${list}`);
   });
 
   test('scrolling under a resting pointer shows the file that came there', async (t) => {
@@ -305,6 +378,19 @@ together('bars', () => {
     await check(0);
     await page.mouse.move(x + 201, y);
     await check(40);
+    // The wheel gives the word back to the pointer, and so does a click; leaving clears the line at once.
+    await page.keyboard.press('ArrowDown');
+    await check(41);
+    await page.mouse.wheel(0, 60);
+    await page.waitForFunction((label) => document.getElementById('pointed')?.ariaLabel.startsWith(label), files[50].path);
+    await page.keyboard.press('ArrowDown');
+    await check(51);
+    await page.mouse.down();
+    await page.mouse.up();
+    await check(50);
+    await page.keyboard.press('ArrowDown');
+    await page.mouse.move(100, 500);
+    assert.equal(await pointedText(page), '');
 
     // Without a file pointed at, the first arrow takes the first one in sight.
     await page.mouse.move(100, 500);
@@ -334,6 +420,11 @@ together('bars', () => {
     await page.touchscreen.tap(x + 300, y);
     await page.waitForTimeout(100);
     assert.match(await pointedText(page), /^README\.md/);
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    assert.doesNotMatch(await pointedText(page), /README/);
+    await page.touchscreen.tap(x + 300, y);
+    assert.match(await pointedText(page), /^README\.md/, 'a touch after the keyboard');
   });
 
   test('the view is chosen in the header and remembered', async (t) => {
