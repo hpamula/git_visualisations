@@ -372,6 +372,16 @@ together('selection', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('a repository without versions also ends the picking', async (t) => {
+    const { page } = await openGarden(shared, t);
+    await clickRow(page, 1);
+    await page.locator('.repos').getByText('meadow').click();
+    await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
+    await page.locator('.repos').getByText('garden').click();
+    await waitForFiles(page, 'Hostile');
+    await check(page, [], null);
+  });
+
   test('after a refresh the lines have the sizes of the new version', async (t) => {
     const { mock, page } = await shared.open(t, { address: '#repo=garden' });
     await waitForFiles(page, 'Hostile');

@@ -105,6 +105,7 @@ async function openRepo(repo, selected, method = 'replaceState') {
   versionList.setVersions([]);
   showRefreshStatus();
   shownKey = null;
+  view.setRepo(repo.id);
   view.showMessage(strings.loading);
   if (await loadVersions()) refresh();
 }

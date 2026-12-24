@@ -219,8 +219,6 @@ export function createView(element) {
 
   function show(allFiles, comparison, repo, title, details) {
     const nextPlace = comparison ? `${repo} compare` : repo;
-    if (repo !== selectedIn) selection.clear();
-    selectedIn = repo;
     layout();
     loading = false;
     status.textContent = notice;
@@ -238,6 +236,12 @@ export function createView(element) {
   const layout = () => { if (!list.isConnected) element.replaceChildren(header, list, selection.element); };
 
   return {
+    // Files stay picked for as long as the repository is the same.
+    setRepo(repo) {
+      if (repo !== selectedIn) selection.clear();
+      selectedIn = repo;
+    },
+
     // The most popular extensions, from the first. Comes before the first list of files.
     setExtensions(ranked) {
       extensions = ranked;
