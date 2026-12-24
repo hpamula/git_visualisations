@@ -258,6 +258,31 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
+  for (const view of ['bars', 'names']) test(`a click that slips to the next version takes the one it began on: ${view}`, async (t) => {
+    const { mock, page } = await shared.open(t, { view, prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    const shas = mock.repos.get('landscape').versions().versions.map(({ sha }) => sha);
+    const press = async (index, at, isDown) => {
+      const { x, y, height } = await versions(page).nth(index).boundingBox();
+      const [from, to] = isDown ? [y + height - 1, y + height] : [y, y - 1]; // over the edge of the row
+      await page.mouse.move(x + at, from);
+      await page.mouse.down();
+      await page.mouse.move(x + at, to);
+      await page.mouse.up();
+    };
+    await press(5, 100, true);
+    assert.deepEqual(await selectedShas(page), [shas[5]]);
+    await press(7, 17, false); // the dot
+    assert.deepEqual(await selectedShas(page), [shas[5], shas[7]]);
+    // Further away it is not a click on any of them.
+    const [from, to] = [await versions(page).nth(1).boundingBox(), await versions(page).nth(3).boundingBox()];
+    await page.mouse.move(from.x + 100, from.y + 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 100, to.y + 2);
+    await page.mouse.up();
+    assert.deepEqual(await selectedShas(page), [shas[5], shas[7]]);
+  });
+
   test('the list does not move under the pointer', async (t) => {
     const { mock, page } = await shared.open(t);
     await waitForFiles(page, /./);

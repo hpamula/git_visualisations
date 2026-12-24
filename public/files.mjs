@@ -1,5 +1,5 @@
 // The main view: a header, and the list of files in one of two views, in one of two scales.
-import { choice, el, visible } from './dom.mjs';
+import { choice, el, followPresses, visible } from './dom.mjs';
 import { EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
 import { largest, orders, parts, scales, unit } from './scale.mjs';
@@ -128,16 +128,13 @@ export function createView(element, onDisplay) {
     showSelection();
   }
 
-  let pressed = null; // the last pointerdown
-  const isDragged = (event) => pressed && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 3;
+  const { isDragged, targetOf } = followPresses(list);
   const setSpare = (height) => list.style.setProperty('padding-bottom', `${height}px`);
 
   list.addEventListener('click', (event) => {
     if (isDragged(event) && !getSelection().isCollapsed) return; // a part of a name was marked, to be copied
     const { scrollTop } = list;
-    // The button may go up on the next row: a click means the row where it went down.
-    const target = pressed && !isDragged(event) ? pressed.target : event.target;
-    pick(rows.indexOf(target.closest('.file')));
+    pick(rows.indexOf(targetOf(event).closest('.file')));
     // At the end of the list, a smaller field would move the rows down under the pointer. Until the pointer
     // leaves, its room stays empty instead.
     setSpare(0);
@@ -207,7 +204,6 @@ export function createView(element, onDisplay) {
     byKeys = false;
   });
   list.addEventListener('pointerdown', (event) => {
-    pressed = event;
     byKeys = false;
     pointAt(event);
   });

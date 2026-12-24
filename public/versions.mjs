@@ -1,5 +1,5 @@
 // The list of versions: one or two of them selected, moved through with the keyboard.
-import { el, visible } from './dom.mjs';
+import { el, followPresses, visible } from './dom.mjs';
 import { scales } from './scale.mjs';
 import { formatDate, formatSize, strings } from './strings.mjs';
 
@@ -135,12 +135,14 @@ export function createVersionList(onPick, onPoint) {
     if (event.shiftKey) event.preventDefault(); // no text selection on Shift + click
   });
 
+  const { targetOf } = followPresses(element);
   element.addEventListener('click', (event) => {
-    const row = event.target.closest('.version');
-    if (!row) return;
+    const target = targetOf(event);
+    const row = target.closest('.version');
+    if (!row?.isConnected) return;
     setCurrent(row);
     row.focus({ preventScroll: true });
-    const join = event.target.closest('.check') || event.ctrlKey || event.metaKey || event.shiftKey;
+    const join = target.closest('.check') || event.ctrlKey || event.metaKey || event.shiftKey;
     onPick(row.dataset.sha, Boolean(join));
   });
 
