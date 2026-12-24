@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkSquares, COLOURS, rgb, selectedShas, setUp, subjectOf, title, together, versions, waitForFiles } from './browser.mjs';
+import { checkSquares, COLOURS, hold, rgb, selectedShas, setUp, subjectOf, title, together, versions, waitForFiles } from './browser.mjs';
 
 const shared = setUp();
 const shasOf = (mock, id) => mock.repos.get(id).versions().versions.map((version) => version.sha);
@@ -240,21 +240,23 @@ together('behaviour', () => {
     const { mock, page, problems } = await shared.open(t);
     const shas = shasOf(mock, 'landscape');
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[0]));
-    mock.delay(`files/${shas[5]}`, 600);
+    const releaseFiles = await hold(page, `**/files/${shas[5]}`);
     await versions(page).nth(5).click();
     await versions(page).nth(8).click();
     await title(page).filter({ hasText: subjectOf(mock, 'landscape', shas[8]) }).waitFor();
-    await page.waitForTimeout(800);
+    await releaseFiles();
+    await page.waitForTimeout(300);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[8]));
     assert.match(await page.locator('header .facts').innerText(), new RegExp(shas[8].slice(0, 8)));
 
     // The same for a slow repository.
-    mock.delay('garden/versions', 600);
+    const releaseVersions = await hold(page, '**/garden/versions');
     await page.getByText('garden', { exact: true }).click();
     await page.getByText('wczytuję…').waitFor();
     await page.getByText('meadow', { exact: true }).click();
     await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
-    await page.waitForTimeout(800);
+    await releaseVersions();
+    await page.waitForTimeout(300);
     assert.equal(await versions(page).count(), 0);
     assert.equal(await hash(page), '#repo=meadow');
     assert.deepEqual(problems, []);

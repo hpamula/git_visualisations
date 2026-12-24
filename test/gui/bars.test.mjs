@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  checkSquares, colorOf, COLOURS, comparison, GUTTER, headerHeight, inComparison, inOneVersion, nextFrame, openGardenComparison, pickOption, pickView,
-  pointAtNothing, readPixels, rgb, roleOf, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+  checkSquares, colorOf, COLOURS, comparison, GUTTER, headerHeight, hold, inComparison, inOneVersion, nextFrame, openGardenComparison, pickOption,
+  pickView, pointAtNothing, readPixels, rgb, roleOf, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -502,9 +502,14 @@ together('bars', () => {
   });
 
   test('extensions keep their colours until the page is reloaded; files wait for them', async (t) => {
-    const { mock, page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => server.delay('/extensions', 500) });
+    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    const release = await hold(page, /\/extensions\?/);
+    await page.reload();
     await versions(page).first().waitFor();
+    await page.waitForTimeout(200); // the files have come, the ranking has not
     assert.equal(await page.locator('.file').count(), 0);
+    mock.requests.length = 0;
+    await release();
     await waitForFiles(page, 'Hostile');
     const asked = () => mock.requests.filter((request) => request.endsWith('/extensions')).length;
     const legend = () => page.locator('.legend > *').allInnerTexts();
@@ -542,12 +547,15 @@ together('bars', () => {
   });
 
   test('an answer that waited for the ranking does not replace a newer choice', async (t) => {
-    const { page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => server.delay('/extensions', 700) });
+    const { page } = await shared.open(t, { address: '#repo=garden' });
+    const release = await hold(page, /\/extensions\?/);
+    await page.reload();
     await versions(page).first().waitFor();
     await page.waitForTimeout(200); // the files have come, the ranking has not
     await page.locator('.repos').getByText('meadow').click();
     await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
-    await page.waitForTimeout(800);
+    await release();
+    await page.waitForTimeout(300);
     assert.equal(await page.locator('.file').count(), 0);
   });
 });

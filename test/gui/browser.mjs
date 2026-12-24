@@ -157,6 +157,19 @@ export async function eventually(ask, expected, message) {
   }
 }
 
+// Holds the answers for these addresses back until the returned function is called.
+export async function hold(page, pattern, options) {
+  const gate = Promise.withResolvers();
+  await page.route(pattern, async (route) => {
+    await gate.promise;
+    await route.continue().catch(() => {}); // the page may not want it any more
+  }, options);
+  return async () => {
+    gate.resolve();
+    await page.unroute(pattern);
+  };
+}
+
 // The small repository, with a refresh that fails: nothing will be drawn again by itself.
 export async function openGarden(shared, t, options) {
   const opened = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; }, ...options });

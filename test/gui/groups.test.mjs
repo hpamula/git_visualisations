@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkSquares, COLOURS, eventually, GUTTER, litRows, pickedLines, pickOption, pickView, pixel, pointAtNothing, readPixels, rgb, rowPlace, selectedShas, setUp,
+  checkSquares, COLOURS, eventually, GUTTER, hold, litRows, pickedLines, pickOption, pickView, pixel, pointAtNothing, readPixels, rgb, rowPlace, selectedShas, setUp,
   THEMES, title, together, touchedVersions, versions, waitForFiles,
 } from './browser.mjs';
 
@@ -356,35 +356,42 @@ together('groups that are loading', () => {
   const status = (page) => page.locator('header .status').innerText();
 
   test('a line at the top shows how far it is, first without and then with the files', async (t) => {
-    const { page, problems } = await open(t, { address, prepare: (server) => { server.delay('/files/', 500); server.delay('/north/history', 2000); } });
+    const { page, problems } = await open(t, { address });
+    const releases = [await hold(page, '**/files/*'), await hold(page, '**/north/history')];
+    await page.reload();
     // The versions, the files and the history of each of three members. The histories of two come at once.
     await eventually(() => progress(page), Math.round((5 / 9) * 100));
     assert.equal(await status(page), 'porównuję… 5 z 9');
     assert.equal(await page.locator('.file').count(), 0);
+    await releases[0]();
     await page.locator('.file').first().waitFor();
     assert.deepEqual(await labels(page), all);
     assert.deepEqual([await progress(page), await status(page)], [Math.round((8 / 9) * 100), 'porównuję… 8 z 9'], 'the last history is on its way');
     assert.equal(await page.locator('.progress').evaluate((line) => getComputedStyle(line).backgroundColor), rgb(COLOURS.dark.fg));
+    await releases[1]();
     await eventually(() => progress(page), null);
     assert.equal(await status(page), '');
     assert.deepEqual(problems, []);
   });
 
   test('the order by changes waits for all histories', async (t) => {
-    const { page, problems } = await open(t, { address, prepare: (server) => server.delay('/east/history', 2000) });
+    const { page, problems } = await open(t, { address });
+    const release = await hold(page, '**/east/history');
+    await page.reload();
     await page.locator('.file').first().waitFor();
     await pickOption(page, often);
     assert.equal(await rateBars(page).count(), 0);
     assert.deepEqual(await labels(page), all);
+    await release();
     await rateBars(page).first().waitFor({ state: 'attached' });
     assert.equal(await rateBars(page).count(), 11, 'one for every copy');
     assert.deepEqual(problems, []);
   });
 
   test('another choice in the meantime wins, and leaves no line behind', async (t) => {
-    const { mock, page, problems } = await open(t, { address });
+    const { page, problems } = await open(t, { address });
     await waitForFiles(page, GROUPS);
-    mock.delay('/north/files/', 600);
+    const release = await hold(page, '**/north/files/*');
     await repoButton(page, 'north').click();
     await versions(page).filter({ hasText: 'North begins' }).waitFor();
     await versions(page).nth(1).click();
@@ -393,7 +400,8 @@ together('groups that are loading', () => {
     await repoButton(page, 'garden').click();
     await waitForFiles(page, 'Hostile');
     assert.equal(await progress(page), null);
-    await page.waitForTimeout(800);
+    await release();
+    await page.waitForTimeout(300);
     assert.equal(await status(page), '');
     assert.match(await title(page).innerText(), /Hostile/);
     assert.deepEqual(problems, []);
@@ -430,11 +438,14 @@ together('groups that are loading', () => {
   });
 
   test('a session that ends on the way: after logging in the same groups are compared', async (t) => {
-    const { mock, page, problems } = await open(t, { address, prepare: (server) => server.delay('/files/', 300) });
+    const { mock, page, problems } = await open(t, { address });
+    const release = await hold(page, '**/files/*');
+    await page.reload();
     await eventually(async () => (await progress(page)) > 0, true);
     mock.fail('/north/files/', 401, 'unauthorized');
     mock.logOut();
     await versions(page).nth(1).click();
+    await release();
     const input = page.locator('main input[type=password]');
     await input.waitFor();
     assert.equal(await page.locator('.version, .file, .repos button').count(), 0);

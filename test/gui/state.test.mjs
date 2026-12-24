@@ -9,7 +9,7 @@ import { largest, orders } from '../../public/scale.mjs';
 import { strings } from '../../public/strings.mjs';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkMarks, eventually, litRows, nextFrame, pickOption, pointAtNothing, rowPlace, selectedShas, setUp, title, together, touchedVersions,
+  checkMarks, eventually, hold, litRows, nextFrame, pickOption, pointAtNothing, rowPlace, selectedShas, setUp, title, together, touchedVersions,
   versions, waitForFiles,
 } from './browser.mjs';
 
@@ -57,19 +57,6 @@ async function logIn(mock, page) {
 async function pointAtFile(page, path) {
   const { x, y } = await rowPlace(page, (await paths(page)).indexOf(path));
   await page.mouse.move(x + 300, y);
-}
-
-// Holds the answers for these addresses back until the returned function is called.
-async function hold(page, pattern, options) {
-  const gate = Promise.withResolvers();
-  await page.route(pattern, async (route) => {
-    await gate.promise;
-    await route.continue().catch(() => {}); // the page may not want it any more
-  }, options);
-  return async () => {
-    gate.resolve();
-    await page.unroute(pattern);
-  };
 }
 
 // To be sure that something does not come: long enough for answers that are not held back.

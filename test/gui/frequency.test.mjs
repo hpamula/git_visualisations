@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  colorOf, COLOURS, comparison, GUTTER, headerHeight, openGarden, openGardenComparison, pickOption, pickView, pixel, pointAtNothing, readPixels,
+  colorOf, COLOURS, comparison, GUTTER, headerHeight, hold, openGarden, openGardenComparison, pickOption, pickView, pixel, pointAtNothing, readPixels,
   rowPlace, SCALES, setUp, together, versions, waitForFiles,
 } from './browser.mjs';
 
@@ -252,10 +252,12 @@ together('often changed files', () => {
     assert.equal(await pointedText(page), 'empty.txt  0 B');
 
     mock.fail('/history');
-    mock.delay('/history', 1500);
+    const release = await hold(page, '**/history');
     await page.reload();
     await versions(page).first().waitFor();
+    await page.waitForTimeout(200); // the files have come, the history has not
     assert.equal(await page.locator('.file').count(), 0, 'nothing that would change places in a moment');
+    await release();
     await waitForFiles(page, 'Hostile');
     assert.equal(await chosenOrder(page), often, 'the choice is remembered');
     assert.equal(await rateBars(page).count(), plain.length);
