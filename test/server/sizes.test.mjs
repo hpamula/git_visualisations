@@ -142,6 +142,19 @@ describe('sizes of versions', { concurrency: 4 }, () => {
     assert.equal((await check(server, source, target)).get(added), sizes.get(commits.last) + 4);
   });
 
+  test('a shallow clone that got the rest of its history from elsewhere, with the same branches', async (t) => {
+    const { source, target, server } = await serveHistory(t, {
+      makeClone: (from, to) => {
+        gitIn(from, ['clone', '--quiet', '--no-checkout', '--no-single-branch', '--depth=3', `file://${from}`, to]);
+        return to;
+      },
+    });
+    const listed = (await getJson(server, '/versions')).versions.length;
+    assert.ok(listed < HISTORY.length);
+    gitIn(target, ['fetch', '--quiet', '--unshallow']);
+    assert.equal((await check(server, source, target)).size, HISTORY.length, 'and the list of versions has all of it');
+  });
+
   test('a clone that borrows its objects from another one', async (t) => {
     const { source, target, server } = await serveHistory(t, {
       makeClone: (from, to) => {

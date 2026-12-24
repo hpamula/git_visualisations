@@ -1,6 +1,7 @@
 // One git clone, read-only apart from fetching: remote-tracking branches, tags and
 // missing objects. The working tree and local branches are never touched.
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { extensionShares } from './extensions.mjs';
@@ -48,19 +49,23 @@ export async function openRepository(path, options) {
   if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`No such directory: ${cwd}`);
   const gitDir = existsSync(join(cwd, '.git')) ? join(cwd, '.git') : cwd;
   const location = { gitDir, cwd };
+  let shallowFile;
   try {
-    const format = (await git(location, ['rev-parse', '--show-object-format'])).toString().trim();
+    let format;
+    [format, shallowFile] = lines(await git(location,
+      ['rev-parse', '--show-object-format', '--path-format=absolute', '--git-path', 'shallow']));
     if (format !== 'sha1') throw new Error(`unsupported object format ${format}`);
     const filter = await gitOrNull(location, ['config', '--get', 'remote.origin.partialclonefilter']);
     if (filter?.includes('tree:')) throw new Error('clones without trees are not supported, use --filter=blob:none');
   } catch (error) {
     throw new Error(`Cannot open ${cwd}: ${error.message}`, { cause: error });
   }
-  return new Repository(location, options);
+  return new Repository(location, shallowFile, options);
 }
 
 class Repository {
   #location;
+  #shallowFile;
   #fetchTimeoutMs;
   #sizeWaitMs;
   #log;
@@ -73,8 +78,9 @@ class Repository {
   #refreshing = null;
   #refreshedAt = null;
 
-  constructor(location, { fetchTimeoutMs = FETCH_TIMEOUT_MS, sizeWaitMs = SIZE_WAIT_MS, log = () => {} } = {}) {
+  constructor(location, shallowFile, { fetchTimeoutMs = FETCH_TIMEOUT_MS, sizeWaitMs = SIZE_WAIT_MS, log = () => {} } = {}) {
     this.#location = location;
+    this.#shallowFile = shallowFile;
     this.#fetchTimeoutMs = fetchTimeoutMs;
     this.#sizeWaitMs = sizeWaitMs;
     this.#log = log;
@@ -218,7 +224,9 @@ class Repository {
     const refs = await this.#readRefs();
     const hasOriginHead = refs.some((ref) => ref.name === ORIGIN_HEAD && ref.commit);
     const head = hasOriginHead ? null : await this.#readHead();
-    const fingerprint = JSON.stringify([refs, head]);
+    // Where a shallow clone ends: deepening it changes the history, but no branch.
+    const shallow = await readFile(this.#shallowFile, 'utf8').catch(() => '');
+    const fingerprint = JSON.stringify([refs, head, shallow]);
     if (this.#history.fingerprint !== fingerprint) {
       const tips = new Set([...refs, head].map((ref) => ref?.commit).filter(Boolean));
       const commits = tips.size ? await this.#readCommits([...tips]) : [];
