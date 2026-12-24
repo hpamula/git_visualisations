@@ -50,7 +50,7 @@ together('types of files in the legend', () => {
     await pointAtNothing(page);
     const left = await state(page);
     assert.deepEqual([left.picked, left.lit, left.versions, left.white], [own, [], [], seen.versions]);
-    await type(page, '.txt').click();
+    await type(page, '.txt').click({ modifiers: ['Control'] });
     assert.deepEqual((await state(page)).picked, []);
     assert.deepEqual(problems, []);
   });
@@ -69,7 +69,7 @@ together('types of files in the legend', () => {
     assert.deepEqual(both.pressed, ['.txt', 'pozostałe']);
 
     // Without one of its files a type is not picked as a whole; a click completes it again.
-    await page.locator('.file').nth(texts[0]).click();
+    await page.locator('.file').nth(texts[0]).click({ modifiers: ['Control'] });
     assert.deepEqual((await state(page)).pressed, ['pozostałe']);
     await type(page, '.txt').click();
     assert.deepEqual((await state(page)).pressed, ['.txt', 'pozostałe']);
@@ -83,6 +83,8 @@ together('types of files in the legend', () => {
     const repo = mock.repos.get('garden');
     await versions(page).last().click();
     await waitForFiles(page, repo.commits[0].subject);
+    await eventually(async () => (await state(page)).picked.length > 0, true); // the files that it changed
+    await page.keyboard.press('Escape');
     const { files } = repo.files(repo.commits[0].sha);
     const missing = TYPES.map((name) => `.${name}`).find((name) => !indexesOf(files, name).length);
     assert.ok(missing);
@@ -99,7 +101,7 @@ together('types of files in the legend', () => {
     const { picked, lit } = await state(page);
     assert.deepEqual([picked, lit], [[], []]);
     await type(page, '.txt').click();
-    assert.equal(await colour('.txt'), 'accent', 'it can be put back');
+    assert.equal(await colour('.txt'), 'current', 'all its files are picked already');
   });
 
   test('with keys: Tab lights a type, Enter picks it', async (t) => {
