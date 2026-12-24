@@ -21,14 +21,21 @@ function rememberedChoice(name, caption, options, onPick) {
     try {
       localStorage.setItem(key, picked);
     } catch { /* works without storage, only not remembered */ }
-    onPick();
+    onPick(value);
   });
   element.prepend(el('span', {}, `${caption}:`));
   set(picked);
   return { element, value: () => picked };
 }
 
-export function createView(element) {
+// The size of a whole version: { bytes, isComplete }. `side` is the name of the field with a file's size.
+function totalSize(files, side) {
+  const sizes = files.map((file) => file[side]);
+  return { bytes: sizes.reduce((sum, size) => sum + size, 0), isComplete: !sizes.includes(null) };
+}
+
+// `onScale` is told about every change of the scale.
+export function createView(element, onScale) {
   let shown = null; // { files, comparison } on the screen
   let files = []; // those of them that are in the list
   let rows = []; // their elements
@@ -57,7 +64,10 @@ export function createView(element) {
     showFiles();
     toTop();
   });
-  const scaleChoice = rememberedChoice('scale', strings.scale, strings.scales, () => showFiles());
+  const scaleChoice = rememberedChoice('scale', strings.scale, strings.scales, (value) => {
+    showFiles();
+    onScale(value);
+  });
   const options = el('div', { class: 'options' },
     scopeChoice.element, viewChoice.element, orderChoice.element, scaleChoice.element);
   const facts = el('div', { class: 'facts' });
@@ -109,6 +119,8 @@ export function createView(element) {
     if (!getSelection().isCollapsed) return; // a part of a name was marked with the mouse, to be copied
     pick(rows.indexOf(event.target.closest('.file')));
   });
+
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') selection.dismiss(); });
 
   function toTop() {
     list.scrollTo(0, 0);
@@ -217,6 +229,8 @@ export function createView(element) {
   const layout = () => { if (!list.isConnected) element.replaceChildren(header, list, selection.element); };
 
   return {
+    scale: scaleChoice.value,
+
     // The most popular extensions, from the first. Comes before the first list of files.
     setExtensions(ranked) {
       extensions = ranked;
@@ -233,6 +247,7 @@ export function createView(element) {
         el('span', {}, formatDate(new Date(version.time * 1000))),
         el('span', {}, visible(version.author)),
         el('span', {}, strings.files(files.length)),
+        el('span', {}, strings.repoSize([totalSize(files, 'size')])),
       ]);
     },
 
@@ -245,6 +260,10 @@ export function createView(element) {
         el('span', { class: 'added' }, strings.added(total('added'))),
         el('span', { class: 'removed' }, strings.removed(total('removed'))),
         el('span', { class: 'changed' }, strings.changed(total('changed'))),
+        el('span', {}, strings.repoSize([
+          totalSize(files.filter((file) => file.status !== 'added'), 'fromSize'),
+          totalSize(files.filter((file) => file.status !== 'removed'), 'toSize'),
+        ])),
       ]);
     },
 

@@ -13,11 +13,14 @@ export function createSelection(onClear) {
     class: 'mono', readonly: '', wrap: 'off', spellcheck: 'false', 'aria-label': strings.selection,
   });
   const element = el('div', { class: 'selection', hidden: '' },
-    el('div', { class: 'facts' }, count, button(strings.copy, copy), button(strings.clear, () => {
-      paths.clear();
-      onClear();
-    }), status),
+    el('div', { class: 'facts' }, count, button(strings.copy, copy), button(strings.clear, dismiss), status),
     text);
+
+  function dismiss() {
+    if (!paths.size) return;
+    paths.clear();
+    onClear();
+  }
 
   async function copy() {
     try {
@@ -35,6 +38,7 @@ export function createSelection(onClear) {
     has: (path) => paths.has(path),
     toggle(path) { if (!paths.delete(path)) paths.add(path); },
     clear: () => paths.clear(),
+    dismiss,
 
     // `files` are all files of what is shown; a picked one may be missing among them.
     show(files) {

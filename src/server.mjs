@@ -7,6 +7,7 @@ import { mostPopular } from './extensions.mjs';
 
 const MAX_BODY_BYTES = 4096;
 const MAX_EXTENSIONS = 5;
+const MAX_CHANGES = 50; // versions in one request
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
 
 const SECURITY_HEADERS = {
@@ -147,6 +148,12 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     if (!repository) throw notFound('No such repository');
     const [action, ...shas] = match[2].split('/');
     let result;
+    if (req.method === 'GET' && action === 'changes' && shas.length) {
+      if (shas.length > MAX_CHANGES) throw badRequest('Too many versions');
+      result = await repository.changes(shas, signal);
+      if (!result) throw notFound('No such version');
+      return json(result);
+    }
     switch (`${req.method} ${action} ${shas.length}`) {
       case 'POST refresh 0':
         return refresh(req, repository);

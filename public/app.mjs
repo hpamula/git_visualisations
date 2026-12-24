@@ -4,12 +4,14 @@ import { api, ApiError } from './api.mjs';
 import { createColors } from './colors.mjs';
 import { button, choice, el, visible } from './dom.mjs';
 import { createView } from './files.mjs';
+import { createShortcuts } from './shortcuts.mjs';
 import { errorText, strings } from './strings.mjs';
 import { createVersionList, pick } from './versions.mjs';
 
 const REFRESH_INTERVAL = 30_000; // ms, for refreshing without being asked
 const RETRY_INTERVAL = 10_000; // ms, for asking again about sizes that were not there yet
 const RETRIES = 3;
+const CHANGES_AT_ONCE = 20; // commits; their files may have to be fetched, so a few at a time
 const LATEST = 'latest'; // stands in the address for the tip of the default branch
 
 const state = {
@@ -28,17 +30,23 @@ const repoBox = el('div', { class: 'repos', role: 'group', 'aria-label': strings
 const refreshButton = button(strings.refresh, () => refresh({ asked: true }));
 const refreshStatus = el('span', { role: 'status' });
 const refreshRow = el('div', { class: 'refresh', hidden: '' }, refreshButton, refreshStatus);
-const versionList = createVersionList((sha, join) => select(pick(state.selected, sha, join)));
+const versionList = createVersionList((sha, join) => select(pick(state.selected, sha, join)), () => loadChanges());
 const themes = choice(strings.theme, theme.names.map((name) => [name, strings.themes[name]]), theme.choose);
 const colors = createColors();
+const shortcuts = createShortcuts();
+// One at a time, so that the list of versions keeps its place.
+for (const [one, other] of [[colors, shortcuts], [shortcuts, colors]]) {
+  one.toggle.addEventListener('click', () => { if (!one.body.hidden && !other.body.hidden) other.toggle.click(); });
+}
 theme.onChange(() => themes.set(theme.current()));
 themes.set(theme.current());
 
 document.getElementById('panel').append(
-  repoBox, refreshRow, versionList.element, colors.body,
-  el('div', { class: 'settings' }, themes.element, colors.toggle));
+  repoBox, refreshRow, versionList.element, colors.body, shortcuts.body,
+  el('div', { class: 'settings' }, themes.element, shortcuts.toggle, colors.toggle));
 
-const view = createView(document.getElementById('view'));
+const view = createView(document.getElementById('view'), versionList.setScale);
+versionList.setScale(view.scale());
 
 // ---- Requests: a newer one of the same kind cancels the older, so a late answer never wins
 
@@ -97,7 +105,7 @@ function markRepo() {
 }
 
 async function openRepo(repo, selected, method = 'replaceState') {
-  cancel('versions', 'files');
+  cancel('versions', 'files', 'changes');
   Object.assign(state, { repo, versions: [], latest: null, selected, refreshedAt: null, notice: '' });
   document.title = `${visible(repo.name)} · git-visualisations`;
   markRepo();
@@ -143,9 +151,23 @@ function applyVersions(data) {
 
   versionList.setVersions(state.versions);
   versionList.setSelected(state.selected, { reveal });
+  loadChanges();
   showRefreshStatus();
   writeAddress('replaceState');
   showFiles();
+}
+
+// The bars of commits. They are only an addition, so without them nothing is reported.
+async function loadChanges() {
+  const { repo } = state;
+  const shas = versionList.unknown().slice(0, CHANGES_AT_ONCE);
+  if (!repo || !shas.length) return;
+  try {
+    versionList.setChanges((await newest('changes', (signal) => api.changes(repo.id, shas, signal))).changes);
+    loadChanges();
+  } catch (error) {
+    onError(error, () => {});
+  }
 }
 
 function select(selected) {
@@ -268,7 +290,7 @@ async function showFiles() {
 // ---- Start and password
 
 function askForPassword() {
-  cancel('versions', 'files');
+  cancel('versions', 'files', 'changes');
   refreshStarted.clear();
   refreshFailed.clear();
   state.repo = null;

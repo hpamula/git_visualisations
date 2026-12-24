@@ -39,5 +39,6 @@ export const api = {
   versions: (id, signal) => call(repoPath(id, 'versions'), { signal }),
   refresh: (id) => call(repoPath(id, 'refresh'), { method: 'POST' }),
   files: (id, sha, signal) => call(repoPath(id, `files/${sha}`), { signal }),
+  changes: (id, shas, signal) => call(repoPath(id, `changes/${shas.join('/')}`), { signal }),
   compare: (id, from, to, signal) => call(repoPath(id, `compare/${from}/${to}`), { signal }),
 };

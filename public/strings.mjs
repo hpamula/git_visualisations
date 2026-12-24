@@ -68,6 +68,27 @@ export const strings = {
   sliders: ['odcień', 'nasycenie', 'jasność'],
   resetColors: 'przywróć domyślne',
 
+  shortcuts: 'skróty',
+  shortcutGroups: [
+    { name: 'pliki, widok pasków', keys: [
+      ['↑ ↓', 'poprzedni, następny plik'],
+      ['PgUp PgDn', 'o ekran w górę, w dół'],
+      ['Home End', 'pierwszy, ostatni plik'],
+      ['Enter, spacja', 'zaznacz albo odznacz plik'],
+    ] },
+    { name: 'wersje', keys: [
+      ['↑ ↓', 'poprzednia, następna wersja'],
+      ['Home End', 'pierwsza, ostatnia wersja'],
+      ['Enter', 'pokaż wersję'],
+      ['spacja', 'dodaj do porównania albo usuń'],
+      ['Ctrl + klik', 'to samo myszą'],
+    ] },
+    { name: 'wszędzie', keys: [
+      ['Esc', 'wyczyść zaznaczenie plików'],
+      ['Tab', 'przejdź dalej, np. z wersji do plików'],
+    ] },
+  ],
+
   fileList: 'pliki',
   extension: (extension) => `.${extension}`,
   otherExtensions: 'pozostałe',
@@ -76,6 +97,10 @@ export const strings = {
   removed: (n) => `−${count(n, 'usunięty', 'usunięte', 'usuniętych')}`,
   changed: (n) => `~${count(n, 'zmieniony', 'zmienione', 'zmienionych')}`,
   signs: { added: '+', removed: '−', changed: '~', same: '' },
+  // `isComplete` is false when the size of some file is unknown.
+  repoSize: (sizes) => `całe repo: ${sizes.map(({ bytes, isComplete }) =>
+    `${isComplete ? '' : 'co najmniej '}${formatSize(bytes)}`).join(' → ')}`,
+  change: ({ added, removed }) => `zmiana: +${formatSize(added)} −${formatSize(removed)}`,
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
   scope: 'zakres',
   scopes: { changes: 'różnice', all: 'wszystkie' },
