@@ -1,7 +1,7 @@
 // What counts as a file's extension, and its colour. The server ranks extensions by the same rule.
 
 // The colours of the most popular extensions, from the first; all other files are muted.
-export const EXTENSION_COLORS = ['accent', 'ext2', 'ext3', 'ext4', 'ext5'];
+export const EXTENSION_COLORS = ['ext1', 'ext2', 'ext3', 'ext4', 'ext5'];
 
 // Lower case, without the dot; null for "name", ".name" and "name.".
 export function extensionOf(path) {

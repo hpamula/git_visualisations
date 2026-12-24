@@ -2,7 +2,7 @@
 /* global theme */
 import { api, ApiError } from './api.mjs';
 import { createColors } from './colors.mjs';
-import { button, choice, el, visible } from './dom.mjs';
+import { button, choice, el, slashed, visible } from './dom.mjs';
 import { createView } from './files.mjs';
 import { createHistory } from './history.mjs';
 import { createShortcuts } from './shortcuts.mjs';
@@ -155,7 +155,7 @@ function showRepos() {
   const heading = el('div', { class: 'repo heading' }, strings.groups);
   repoBox.replaceChildren(...(state.repos.length > 1 ? [heading] : []), ...state.repos.map((repo) => el('div', { class: 'repo' },
     button(visible(repo.name), () => pickRepo(repo)),
-    ...(state.repos.length > 1 ? [el('div', { class: 'groups' }, groupButton(repo, 1), groupButton(repo, 2))] : []))));
+    ...(state.repos.length > 1 ? [el('div', { class: 'groups' }, ...slashed([groupButton(repo, 1), groupButton(repo, 2)]))] : []))));
 }
 
 function markRepos() {
@@ -305,7 +305,7 @@ function select(shas) {
 // ---- Which commits changed which files
 
 const histories = new Map(); // repo id -> { shas, history, isComing, answer }, the history is null until it comes
-let filesOfInterest = [];
+let filesOfInterest = { picked: [], pointed: [] }; // paths
 
 // Only a history that goes as far as this commit: new commits come before the history that tells about them.
 function historyOf(id, sha) {
@@ -314,8 +314,9 @@ function historyOf(id, sha) {
 }
 
 function markVersions() {
-  const history = filesOfInterest.length ? histories.get(state.repo?.id)?.history : null;
-  versionList.mark(history ? history.commitsOf(filesOfInterest) : null);
+  const history = histories.get(state.repo?.id)?.history;
+  const commitsOf = (paths) => history?.commitsOf(paths) ?? new Set();
+  versionList.mark({ picked: commitsOf(filesOfInterest.picked), pointed: commitsOf(filesOfInterest.pointed) });
 }
 
 // Asks again only when there are other commits, or when the last answer was an error. Until the new history comes, or
@@ -388,6 +389,7 @@ function showRefreshStatus() {
   const time = refreshedAt !== null ? strings.refreshedAt(new Date(refreshedAt))
     : versions.length || failed.length ? strings.neverRefreshed : '';
   refreshRow.hidden = false;
+  refreshButton.setAttribute('aria-disabled', String(repos.every(({ id }) => refreshing.has(id))));
   refreshStatus.textContent = repos.some(({ id }) => refreshing.has(id)) ? strings.refreshing
     : [failed.length ? failure : '', time].filter(Boolean).join(', ');
 }

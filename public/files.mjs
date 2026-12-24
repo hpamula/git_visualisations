@@ -48,9 +48,9 @@ function totalSize(sides) {
 }
 
 // `onDisplay` is told about every change of the view, the scale and the height of bars, `onPoint` when the
-// pointer or a key comes to a file. `onFiles` gets the paths whose commits are of interest: of the file that
-// is pointed at, or else of those picked. `historyOf` gives the history of a repository up to a commit, null without
-// it; then `isHistoryComing` tells whether to wait for it.
+// pointer or a key comes to a file. `onFiles` gets { picked, pointed }, the paths of files whose commits are of
+// interest, after every change. `historyOf` gives the history of a repository up to a commit, null without it;
+// then `isHistoryComing` tells whether to wait for it.
 export function createView(element, { onDisplay, onPoint, onFiles, historyOf, isHistoryComing }) {
   let shown = null; // { files, sides, kind } on the screen, see show()
   let next = null; // the sides to be shown when their histories come, see showNext()
@@ -160,7 +160,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
       : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${factsText(file)}`)] : []));
   }
 
-  // Shows the name of a file in the header, lights its second square and turns its bar white; -1 for none.
+  // Shows the name of a file in the header and lights its second square; -1 for none.
   function point(index) {
     if (index === pointed) return;
     rows[pointed]?.removeAttribute('id');
@@ -173,17 +173,17 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     list.setAttribute('aria-activedescendant', 'pointed');
   }
 
-  const tellFiles = () => onFiles(pointed < 0 ? selection.paths() : [files[pointed].path]);
+  const tellFiles = () => onFiles({ picked: selection.paths(), pointed: pointed < 0 ? [] : [files[pointed].path] });
 
-  // Bars of files changed by the version that is pointed at turn white.
+  // Files changed by the version that is pointed at have the second square lit, too.
   function showTouched() {
     const places = [];
     files.forEach((file, index) => {
       const isTouched = touched !== null && touched.has(file.path);
-      rows[index].classList.toggle('touched', isTouched);
+      rows[index].classList.toggle('related', isTouched);
       if (isTouched) places.push(index / files.length);
     });
-    marked.show(places);
+    marked.show({ pointed: places });
   }
 
   // ---- Picking files with a click; they stay picked in the other view, scale and version.

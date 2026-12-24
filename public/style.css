@@ -3,7 +3,9 @@
   --dark-bg: #000000;
   --dark-fg: #e8e8e8;
   --dark-muted: #7d7d7d;
-  --dark-accent: #4da3ff; /* also the most popular extension */
+  --dark-accent: #4da3ff; /* what can be clicked, and nothing else */
+  --dark-current: #f07ac8; /* what can be clicked, but would change nothing */
+  --dark-ext1: #3fd9c0;
   --dark-ext2: #dccb14;
   --dark-ext3: #d54e03;
   --dark-ext4: #b73ed7;
@@ -15,6 +17,8 @@
   --light-fg: #1a1a1a;
   --light-muted: #707070;
   --light-accent: #0b62c4;
+  --light-current: #9a1669;
+  --light-ext1: #045e62;
   --light-ext2: #819500;
   --light-ext3: #832d00;
   --light-ext4: #741e83;
@@ -29,6 +33,8 @@
   --fg: var(--light-fg);
   --muted: var(--light-muted);
   --accent: var(--light-accent);
+  --current: var(--light-current);
+  --ext1: var(--light-ext1);
   --ext2: var(--light-ext2);
   --ext3: var(--light-ext3);
   --ext4: var(--light-ext4);
@@ -43,6 +49,8 @@
   --fg: var(--dark-fg);
   --muted: var(--dark-muted);
   --accent: var(--dark-accent);
+  --current: var(--dark-current);
+  --ext1: var(--dark-ext1);
   --ext2: var(--dark-ext2);
   --ext3: var(--dark-ext3);
   --ext4: var(--dark-ext4);
@@ -82,7 +90,7 @@ body {
 }
 
 ::selection {
-  background-color: var(--accent);
+  background-color: var(--fg);
   color: var(--bg);
 }
 
@@ -125,7 +133,7 @@ input {
   border: 0;
   border-radius: 0;
   background-color: var(--bg);
-  color: var(--fg);
+  color: var(--accent);
   caret-color: var(--accent);
   font: inherit;
 }
@@ -139,13 +147,14 @@ button:hover {
   text-decoration: underline;
 }
 
-button[aria-pressed='false'] {
-  color: var(--muted);
-}
-
+/* The same two colours everywhere: --accent for what can be clicked, --current when a click would change nothing.
+   Other texts are never in these colours. */
 button[aria-pressed='true'],
-button[aria-expanded='true'] {
-  color: var(--accent);
+button[aria-disabled='true'],
+button:disabled {
+  color: var(--current);
+  cursor: default;
+  text-decoration: none;
 }
 
 input[type='text'],
@@ -164,7 +173,7 @@ input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus {
   box-shadow: inset 0 0 0 100px var(--bg);
-  -webkit-text-fill-color: var(--fg);
+  -webkit-text-fill-color: var(--accent);
 }
 
 input[type='range'] {
@@ -201,7 +210,11 @@ input[type='range']::-moz-range-thumb {
 
 .choice {
   display: flex;
-  gap: 4px 12px;
+  gap: 5px;
+}
+
+.slash {
+  color: var(--muted);
 }
 
 /* ---- Panel */
@@ -238,7 +251,7 @@ input[type='range']::-moz-range-thumb {
 .groups {
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: 4px;
 }
 
 .groups button {
@@ -246,14 +259,20 @@ input[type='range']::-moz-range-thumb {
   text-align: center;
 }
 
-.repo .first[aria-pressed='true'] {
-  background-color: var(--removed);
-  color: var(--bg);
+/* These can be taken back, so they stay in the colour of what can be clicked. */
+.groups button[aria-pressed='true'] {
+  outline: 2px solid var(--removed);
+  outline-offset: -2px;
+  color: var(--accent);
+  cursor: pointer;
 }
 
-.repo .second[aria-pressed='true'] {
-  background-color: var(--added);
-  color: var(--bg);
+.groups .second[aria-pressed='true'] {
+  outline-color: var(--added);
+}
+
+.groups button:focus-visible {
+  outline: 2px solid var(--accent);
 }
 
 .heading.repo {
@@ -288,7 +307,8 @@ input[type='range']::-moz-range-thumb {
 }
 
 /* Two squares before every row of both lists, see placeSquares(). The first one shows what is picked, the second one what
-   is pointed at, also with keys, so a row needs no other sign of the focus. */
+   is pointed at, also with keys, so a row needs no other sign of the focus. The second one is lit also for everything in
+   the other list that has to do with it. */
 .file::before,
 .file::after,
 .check::before,
@@ -312,7 +332,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .version:not([aria-selected='true']) .check:hover::before {
-  background-color: var(--muted);
+  background-color: var(--accent);
 }
 
 .file::after,
@@ -320,8 +340,8 @@ input[type='range']::-moz-range-thumb {
   left: calc(var(--edge) + 11px);
 }
 
-.file:not(#pointed)::after,
-.version:not(.aimed) .check::after {
+.file:not(#pointed, .related)::after,
+.version:not(.aimed, .related) .check::after {
   display: none;
 }
 
@@ -345,8 +365,16 @@ input[type='range']::-moz-range-thumb {
   width: 36px;
 }
 
-.version[aria-selected='true'] .subject {
+.version .subject {
   color: var(--accent);
+}
+
+.version[aria-current] {
+  cursor: default;
+}
+
+.version[aria-current] .subject {
+  color: var(--current);
 }
 
 .subject {
@@ -376,8 +404,12 @@ input[type='range']::-moz-range-thumb {
   margin-top: 2px;
 }
 
-.version[aria-selected='true'] .part {
+.version .part {
   background-color: var(--accent);
+}
+
+.version[aria-current] .part {
+  background-color: var(--current);
 }
 
 /* Bars alone, in rows as high as those of files. */
@@ -397,8 +429,8 @@ input[type='range']::-moz-range-thumb {
   margin-top: 0;
 }
 
-.version.touched .part,
-.version.aimed .part {
+/* It changed a picked file. */
+.version.touched .part {
   background-color: var(--fg);
 }
 
@@ -453,7 +485,7 @@ input[type='range']::-moz-range-thumb {
 
 .swatch {
   height: 14px;
-  border: 1px solid var(--muted);
+  border: 1px solid var(--accent);
 }
 
 .swatch[aria-expanded='true'] {
@@ -514,7 +546,7 @@ input[type='range']::-moz-range-thumb {
   top: 0;
   left: 0;
   height: 2px;
-  background-color: var(--accent);
+  background-color: var(--fg);
 }
 
 header {
@@ -582,10 +614,6 @@ header {
   margin-left: auto;
   white-space: nowrap;
   color: var(--muted);
-}
-
-.options .choice {
-  gap: 8px;
 }
 
 /* Only the subject gives way, the SHA is always whole. */
@@ -706,7 +734,7 @@ header {
   border: 0;
   overflow-x: scroll; /* always: one that appears later covers the last line */
   background-color: var(--bg);
-  color: var(--fg);
+  color: var(--accent); /* a click on a line shows the file */
   line-height: 18px;
   resize: none;
 }
@@ -734,9 +762,13 @@ header {
 
 .marks span {
   position: absolute;
-  width: 100%;
+  width: 4px;
   height: 2px;
   background-color: var(--fg);
+}
+
+.marks .of-pointed {
+  right: 0;
 }
 
 .files {
@@ -832,9 +864,9 @@ header {
   inset: 0 0 0 max(0px, 100% - 1px);
 }
 
-.part.accent,
-.part.accent::after {
-  background-color: var(--accent);
+.part.ext1,
+.part.ext1::after {
+  background-color: var(--ext1);
 }
 
 .part.ext2,
@@ -872,13 +904,6 @@ header {
   background-color: var(--muted);
 }
 
-#pointed .part,
-#pointed .part::after,
-.touched .part,
-.file.touched .part::after {
-  background-color: var(--fg);
-}
-
 /* The background keeps the end of a short bar from crossing the letters; the upper and the lower wall
    stay visible. */
 .name {
@@ -898,8 +923,12 @@ header {
 
 .directory,
 .unknown,
-.compared .fact {
+.fact {
   color: var(--muted);
+}
+
+.names .base {
+  color: var(--accent);
 }
 
 .unknown {
