@@ -146,7 +146,6 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     const repository = match && byId.get(match[1]);
     if (!repository) throw notFound('No such repository');
     const [action, ...shas] = match[2].split('/');
-    let result;
     switch (`${req.method} ${action} ${shas.length}`) {
       case 'POST refresh 0':
         return refresh(req, repository);
@@ -156,17 +155,14 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
         return json(await repository.fileHistory());
       case 'GET versions 0':
         return json(await repository.versions());
-      case 'GET files 1':
-        result = await repository.files(shas[0], signal);
-        break;
-      case 'GET compare 2':
-        result = await repository.compare(shas[0], shas[1], signal);
-        break;
+      case 'GET files 1': {
+        const files = await repository.files(shas[0], signal);
+        if (!files) throw notFound('No such version');
+        return json(files);
+      }
       default:
         throw notFound('No such endpoint');
     }
-    if (!result) throw notFound('No such version');
-    return json(result);
   }
 
   async function respond(req, signal) {

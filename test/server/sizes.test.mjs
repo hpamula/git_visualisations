@@ -180,12 +180,12 @@ describe('sizes of versions', { concurrency: 4 }, () => {
     assert.equal(opened.get(commits.first), sumOf(source, commits.first));
     assert.equal(opened.get(commits.last), null);
 
-    // A comparison brings two versions, and with them those that have no other files.
-    await getJson(server, `/compare/${commits.second}/${commits.last}`);
-    const compared = await check(server, source, target);
-    for (const name of ['first', 'second', 'last', 'merge']) assert.equal(typeof compared.get(commits[name]), 'number', name);
-    for (const name of ['open2', 'option']) assert.equal(compared.get(commits[name]), null, name);
-    assert.equal(remote.connections(), 2);
+    // Two more versions, and with them those that have no other files.
+    for (const name of ['second', 'last']) await getJson(server, `/files/${commits[name]}`);
+    const more = await check(server, source, target);
+    for (const name of ['first', 'second', 'last', 'merge']) assert.equal(typeof more.get(commits[name]), 'number', name);
+    for (const name of ['open2', 'option']) assert.equal(more.get(commits[name]), null, name);
+    assert.equal(remote.connections(), 3);
 
     for (const sha of shasOf(await getJson(server, '/versions'))) await getJson(server, `/files/${sha}`);
     const connections = remote.connections();

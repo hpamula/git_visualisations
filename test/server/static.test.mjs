@@ -181,7 +181,7 @@ test('disguised API paths reveal nothing without a cookie', async (t) => {
     ...['/api', '/API', '/%61pi', '//api', '/./api', '/css/../api', '/api/login/..'].flatMap((api) => [
       `${api}/repos/demo/versions`,
       `${api}/repos/demo/files/${last}`,
-      `${api}/repos/demo/compare/${last}/${last}`,
+      `${api}/repos/demo/history`,
       `${api}/repos/demo/refresh`,
     ]),
   ];

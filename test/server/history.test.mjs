@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { describeHistory } from '../../src/history.mjs';
-import { compareTrees, parseTree, sortByPath } from '../../src/tree.mjs';
+import { parseTree, sortByPath } from '../../src/tree.mjs';
 
 const TIME_LIMIT_MS = 2000; // generous: it guards against quadratic and exponential walks
 
@@ -188,14 +188,5 @@ describe('order of files', () => {
     const [first, second] = [record(0xe8, 'a'), record(0xe9, 'b')];
     assert.deepEqual(oids(first, second), ['a', 'b']);
     assert.deepEqual(oids(second, first), ['a', 'b']);
-  });
-
-  test('a file replaced by a directory of the same name is one removed and one added file', () => {
-    const file = (path) => ({ path, key: path, oid: path, mode: '100644' });
-    assert.deepEqual(compareTrees([file('lib'), file('z')], [file('lib/a'), file('z')], () => 1), [
-      { path: 'lib', status: 'removed', fromSize: 1, toSize: null },
-      { path: 'z', status: 'same', fromSize: 1, toSize: 1 },
-      { path: 'lib/a', status: 'added', fromSize: null, toSize: 1 },
-    ]);
   });
 });

@@ -66,11 +66,9 @@ describe('refresh', { concurrency: 4 }, () => {
     const history = await getJson(server, '/versions');
     assert.ok(!shasOf(history).includes(commits.open2));
     assert.deepEqual(history.versions.find(({ sha }) => sha === rewritten).branches, ['open/work']);
-    for (const path of [`/files/${commits.open2}`, `/compare/${commits.open2}/${rewritten}`]) {
-      const gone = await server.get(DEMO + path);
-      assert.equal(gone.status, 404);
-      assert.equal(gone.json.error.code, 'not_found');
-    }
+    const gone = await server.get(`${DEMO}/files/${commits.open2}`);
+    assert.equal(gone.status, 404);
+    assert.equal(gone.json.error.code, 'not_found');
     assert.equal((await server.get(`${DEMO}/files/${rewritten}`)).status, 200);
   });
 
@@ -197,7 +195,7 @@ describe('refresh', { concurrency: 4 }, () => {
     await remote.reached();
     assert.equal((await getJson(server, '/versions')).defaultSha, commits.last);
     assert.deepEqual(unknownSizes(await getJson(server, `/files/${commits.last}`)), []);
-    await getJson(server, `/compare/${commits.first}/${commits.last}`);
+    for (const path of ['/sizes', '/history']) await getJson(server, path);
     assert.equal(finished, false);
     remote.release();
     assert.equal((await refreshing).changed, true);

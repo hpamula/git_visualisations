@@ -41,5 +41,4 @@ export const api = {
   files: (id, sha, signal) => call(repoPath(id, `files/${sha}`), { signal }),
   history: (id, signal) => call(repoPath(id, 'history'), { signal }),
   sizes: (id, signal) => call(repoPath(id, 'sizes'), { signal }),
-  compare: (id, from, to, signal) => call(repoPath(id, `compare/${from}/${to}`), { signal }),
 };

@@ -42,21 +42,23 @@ describe('partial clones', { concurrency: 4 }, () => {
     assert.equal(remote.connections(), 1);
   });
 
-  test('comparing two versions of a partial clone needs one connection', async (t) => {
+  test('two versions asked for at the same time: what both have is fetched once', async (t) => {
     const { target, commits, remote, server } = await setUp(t, { partial: true });
     const onlyInFirst = missingIn(target, commits.first).filter((oid) => !missingIn(target, commits.last).includes(oid));
     const onlyInLast = missingIn(target, commits.last).filter((oid) => !missingIn(target, commits.first).includes(oid));
     assert.ok(onlyInFirst.length > 1 && onlyInLast.length > 1);
 
-    const { files } = await getJson(server, `/compare/${commits.first}/${commits.last}`);
-    assert.equal(remote.connections(), 1);
-    for (const { path, status, fromSize, toSize } of files) {
-      assert.equal(fromSize === null, status === 'added', path);
-      assert.equal(toSize === null, status === 'removed', path);
-    }
-    await getJson(server, `/compare/${commits.last}/${commits.first}`);
-    await getJson(server, `/files/${commits.last}`);
-    assert.equal(remote.connections(), 1);
+    const open = () => Promise.all([commits.first, commits.last].map((sha) => getJson(server, `/files/${sha}`)));
+    const answers = await open();
+    assert.deepEqual(answers.flatMap(unknownSizes), []);
+    assert.equal(remote.connections(), 2);
+    const objects = gitIn(target, ['cat-file', '--batch-all-objects', '--batch-check']).split('\n').length;
+    const { count, 'in-pack': packed } = Object.fromEntries(
+      gitIn(target, ['count-objects', '-v']).split('\n').map((line) => line.split(': ')),
+    );
+    assert.equal(Number(count) + Number(packed), objects, 'no object came twice');
+    assert.deepEqual(await open(), answers);
+    assert.equal(remote.connections(), 2);
   });
 
   test('two simultaneous requests for a version fetch its blobs once', async (t) => {
@@ -75,8 +77,8 @@ describe('partial clones', { concurrency: 4 }, () => {
   test('reading a full clone never contacts the remote', async (t) => {
     const { commits, remote, server } = await setUp(t);
     await getJson(server, '/versions');
-    assert.deepEqual(unknownSizes(await getJson(server, `/files/${commits.first}`)), []);
-    await getJson(server, `/compare/${commits.first}/${commits.last}`);
+    for (const sha of [commits.first, commits.last]) assert.deepEqual(unknownSizes(await getJson(server, `/files/${sha}`)), []);
+    for (const path of ['/sizes', '/history']) await getJson(server, path);
     assert.equal(remote.connections(), 0);
   });
 
@@ -94,10 +96,8 @@ describe('partial clones', { concurrency: 4 }, () => {
       'CHANGES.md', 'README.md', 'feature/a.txt', 'feature/b.txt', 'level1/depth1.txt',
       'src/Zebra.mjs', 'src/app.mjs', 'src/apple/seed.mjs',
     ]);
-    const { files } = await getJson(offline, `/compare/${commits.first}/${commits.last}`);
-    const find = (path) => files.find((file) => file.path === path);
-    assert.deepEqual(find('README.md'), { path: 'README.md', status: 'changed', fromSize: 10, toSize: null });
-    assert.deepEqual(find('run.sh'), { path: 'run.sh', status: 'changed', fromSize: 10, toSize: 10 });
+    assert.equal(sizeOf(last, 'run.sh'), 10);
+    for (const { path, id } of last.files) assert.match(id, /^[0-9a-f]{40}$/, `${path}: the id is known without the contents`);
 
     assertFetchFailed(await offline.post(`${DEMO}/refresh`));
     const { defaultSha, refreshedAt } = await getJson(offline, '/versions');

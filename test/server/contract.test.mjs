@@ -1,4 +1,4 @@
-// The data part of the HTTP contract: repos, versions, files and compare.
+// The data part of the HTTP contract: repos, versions and files.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, readlinkSync, renameSync } from 'node:fs';
@@ -18,12 +18,7 @@ async function serve(t, path) {
     assert.equal(status, 200, `${route}: ${text}`);
     return json;
   };
-  return {
-    ...server,
-    versions: () => read('versions'),
-    files: (sha) => read(`files/${sha}`),
-    compare: (from, to) => read(`compare/${from}/${to}`),
-  };
+  return { ...server, versions: () => read('versions'), files: (sha) => read(`files/${sha}`) };
 }
 
 /** The repository with every odd case, changed by `prepare` before it is served. */
@@ -97,20 +92,10 @@ const pathsOf = ({ files }) => files.map(({ path }) => path);
 /** Comparable regardless of order; two files may be shown under the same name. */
 const sorted = (files) => files.map((file) => JSON.stringify(file)).sort();
 
-const ODD_LISTED = ODD_FILES.map(([path, content, mode]) => (
-  { path: Buffer.from(path).toString('utf8'), size: mode === SUBMODULE ? 0 : Buffer.byteLength(content) }
-));
-
-/** What differs between the first two versions; everything else is the same. */
-const FIRST_TO_SECOND = [
-  { path: 'README.md', status: 'changed', fromSize: 10, toSize: 23 },
-  { path: 'run.sh', status: 'changed', fromSize: 10, toSize: 10 }, // only its mode
-  { path: 'level1/depth1.txt', status: 'changed', fromSize: 2, toSize: 2 },
-  { path: 'level1/level2/depth2.txt', status: 'removed', fromSize: 4, toSize: null },
-  { path: 'src/app.mjs', status: 'added', fromSize: null, toSize: 22 },
-  { path: 'src/Zebra.mjs', status: 'added', fromSize: null, toSize: 2 },
-  { path: 'src/apple/seed.mjs', status: 'added', fromSize: null, toSize: 5 },
-];
+/** Every file of a version as git lists it; for a submodule that is its commit, without a size. */
+const listedByGit = (dir, sha) => gitIn(dir, ['ls-tree', '-r', '-l', '-z', '--full-tree', sha]).split('\0').filter(Boolean)
+  .map((record) => /^\d+ (?:blob|commit) (?<id>[0-9a-f]{40}) +(?<size>\d+|-)\t(?<path>.+)$/s.exec(record).groups)
+  .map(({ path, id, size }) => ({ path, id, size: size === '-' ? 0 : Number(size) }));
 
 /** Content of every file below `dir`, to show that nothing was written. */
 function snapshot(dir) {
@@ -380,12 +365,18 @@ test('an empty repository has no versions and no default', async (t) => {
 
 // --- files
 
-test('every file is listed with its size, odd names included', async (t) => {
-  const { commits, ...api } = await serveOdd(t);
+test('every file is listed with its id and size, odd names included', async (t) => {
+  const { dir, commits, ...api } = await serveOdd(t);
   const body = await api.files(commits.first);
   assert.deepEqual(Object.keys(body).sort(), ['files', 'sha']);
   assert.equal(body.sha, commits.first);
-  assert.deepEqual(sorted(body.files), sorted(ODD_LISTED));
+  assert.deepEqual(sorted(body.files), sorted(listedByGit(dir, commits.first)));
+  assert.deepEqual(
+    sorted(body.files.map(({ path, size }) => ({ path, size }))),
+    sorted(ODD_FILES.map(([path, content, mode]) => (
+      { path: Buffer.from(path).toString('utf8'), size: mode === SUBMODULE ? 0 : Buffer.byteLength(content) }
+    ))),
+  );
 
   const sizes = Object.fromEntries(body.files.map(({ path, size }) => [path, size]));
   assert.equal(sizes['empty.txt'], 0);
@@ -423,84 +414,37 @@ test('a version without files is an empty list', async (t) => {
     return sha;
   });
   assert.deepEqual(await api.files(extra), { sha: extra, files: [] });
-  const { files } = await api.compare(commits.first, extra);
-  assert.deepEqual(sorted(files), sorted(ODD_LISTED.map(({ path, size }) => ({ path, status: 'removed', fromSize: size, toSize: null }))));
 });
 
-// --- compare
+test('files have the same id when they have the same contents, whatever their names, modes and kinds', async (t) => {
+  const [[oneName], [otherName]] = ODD_FILES.slice(-2);
+  const { dir, commits, extra, ...api } = await serveOdd(t, (repo) => ({
+    before: addCommit(repo, { files: [['copy.md', '# Example\n\nLonger now.\n'], ['big copy.bin', Buffer.alloc(BIG_FILE_SIZE, 'made-up content ')]] }),
+    after: addCommit(repo, { files: [
+      [oneName, 'now a longer text\n'],
+      ['link', 'README.md'], // a plain file with what was the target of the link
+      ['run.sh', '#!/bin/sh\n', '100755'],
+      ['empty.txt/inside.txt', ''], // a directory in place of a file
+      ['vendor/library', 'ab'.repeat(20), SUBMODULE],
+    ] }),
+  }));
+  const [first, before, after] = await Promise.all([commits.first, extra.before, extra.after].map(async (sha) => {
+    const { files } = await api.files(sha);
+    assert.deepEqual(sorted(files), sorted(listedByGit(dir, sha)));
+    return (path) => files.filter((file) => file.path === path).map(({ id }) => id);
+  }));
+  assert.deepEqual(before('copy.md'), before('README.md'));
+  assert.deepEqual(before('big copy.bin'), before('big.bin'));
+  assert.notDeepEqual(before('README.md'), first('README.md'));
+  for (const path of ['run.sh', 'link', 'big.bin']) assert.deepEqual([before(path), after(path)], [first(path), first(path)], path);
+  assert.deepEqual(after('empty.txt/inside.txt'), before('empty.txt'));
+  assert.deepEqual([before('vendor/library'), after('vendor/library')], [['1234567890'.repeat(4)], ['ab'.repeat(20)]]);
 
-test('compare lists every file of both versions with its status and sizes', async (t) => {
-  const { commits, ...api } = await serveOdd(t);
-  const body = await api.compare(commits.first, commits.second);
-  assert.deepEqual(Object.keys(body).sort(), ['files', 'from', 'to']);
-  assert.equal(body.from, commits.first);
-  assert.equal(body.to, commits.second);
-  const touched = new Set(FIRST_TO_SECOND.map(({ path }) => path));
-  const untouched = ODD_LISTED.filter(({ path }) => !touched.has(path))
-    .map(({ path, size }) => ({ path, status: 'same', fromSize: size, toSize: size }));
-  assert.deepEqual(sorted(body.files), sorted([...FIRST_TO_SECOND, ...untouched]));
-  assert.deepEqual(pathsOf(body), inOrder(pathsOf(body)));
-});
-
-test('comparing the other way round swaps added with removed and the sizes', async (t) => {
-  const { commits, ...api } = await serveOdd(t);
-  const there = await api.compare(commits.first, commits.second);
-  const back = await api.compare(commits.second, commits.first);
-  const opposite = { added: 'removed', removed: 'added', changed: 'changed', same: 'same' };
-  assert.deepEqual(back, {
-    from: commits.second,
-    to: commits.first,
-    files: there.files.map(({ path, status, fromSize, toSize }) => (
-      { path, status: opposite[status], fromSize: toSize, toSize: fromSize }
-    )),
-  });
-});
-
-test('a version compared with itself is the same throughout', async (t) => {
-  const { commits, ...api } = await serveOdd(t);
-  const { files } = await api.files(commits.first);
-  assert.deepEqual(await api.compare(commits.first, commits.first), {
-    from: commits.first,
-    to: commits.first,
-    files: files.map(({ path, size }) => ({ path, status: 'same', fromSize: size, toSize: size })),
-  });
-});
-
-test('versions on different branches can be compared', async (t) => {
-  const { commits, ...api } = await serveOdd(t);
-  const { files } = await api.compare(commits.last, commits.open2);
-  assert.deepEqual(files.filter(({ status }) => status !== 'same'), [
-    { path: 'CHANGES.md', status: 'removed', fromSize: 3, toSize: null },
-    { path: 'feature/b.txt', status: 'removed', fromSize: 2, toSize: null },
-    { path: 'open/one.txt', status: 'added', fromSize: null, toSize: 2 },
-    { path: 'open/two.txt', status: 'added', fromSize: null, toSize: 2 },
-    { path: 'src/app.mjs', status: 'changed', fromSize: 3, toSize: 22 },
-  ]);
-});
-
-test('compare tells apart names that look alike, kinds of files and submodule versions', async (t) => {
-  const [oneName] = ODD_FILES.at(-1);
-  const { commits, extra, ...api } = await serveOdd(t, (dir) => {
-    addCommit(dir, {
-      files: [
-        [oneName, 'now a longer text\n'],
-        ['link', 'README.md'], // a plain file with what was the target of the link
-        ['empty.txt/inside.txt', 'x'], // a directory in place of a file
-      ],
-    });
-    return addCommit(dir, { files: [['vendor/library', 'ab'.repeat(20), SUBMODULE]] });
-  });
-  const { files } = await api.compare(commits.last, extra);
-  assert.deepEqual(files.filter(({ status }) => status !== 'same'), [
-    { path: 'empty.txt', status: 'removed', fromSize: 0, toSize: null },
-    { path: 'link', status: 'changed', fromSize: 9, toSize: 9 },
-    { path: 'empty.txt/inside.txt', status: 'added', fromSize: null, toSize: 1 },
-    { path: 'names/caf\uFFFD.txt', status: 'changed', fromSize: 12, toSize: 18 },
-    { path: 'vendor/library', status: 'changed', fromSize: 0, toSize: 0 },
-  ]);
-  assert.deepEqual(files.filter(({ path, status }) => path === 'names/caf\uFFFD.txt' && status === 'same'), [
-    { path: 'names/caf\uFFFD.txt', status: 'same', fromSize: 8, toSize: 8 },
-  ]);
+  // Two files are shown under one name here; only the first of them was changed.
+  const alike = Buffer.from(oneName).toString('utf8');
+  assert.equal(alike, Buffer.from(otherName).toString('utf8'));
+  assert.equal(new Set(before(alike)).size, 2);
+  assert.equal(before(alike).filter((id) => after(alike).includes(id)).length, 1);
 });
 
 // --- what is refused
@@ -517,7 +461,7 @@ function assertNotFound({ status, headers, json }, message) {
 test('an unknown repository is not found', async (t) => {
   const { commits, ...api } = await serveOdd(t);
   for (const id of ['other', 'DEMO', 'demo%20', '__proto__', 'constructor', '..', '%2e%2e%2fdemo', '--output=x']) {
-    for (const route of ['versions', 'sizes', `files/${commits.last}`, `compare/${commits.first}/${commits.last}`]) {
+    for (const route of ['versions', 'sizes', 'history', `files/${commits.last}`]) {
       assertNotFound(await api.get(`/api/repos/${id}/${route}`), `${id} ${route}`);
     }
     assertNotFound(await api.post(`/api/repos/${id}/refresh`), `${id} refresh`);
@@ -565,9 +509,8 @@ test('anything but the full id of a listed version is not found, and leaves no t
   };
   const before = snapshot(dir);
   for (const [name, sha] of Object.entries(refused)) {
-    assertNotFound(await api.get(`/api/repos/demo/files/${sha}`), `files: ${name}`);
-    assertNotFound(await api.get(`/api/repos/demo/compare/${sha}/${last}`), `compare from: ${name}`);
-    assertNotFound(await api.get(`/api/repos/demo/compare/${last}/${sha}`), `compare to: ${name}`);
+    assertNotFound(await api.get(`/api/repos/demo/files/${sha}`), name);
+    assertNotFound(await api.get(`/api/repos/demo/files/${last}/${sha}`), `after another: ${name}`);
   }
   assert.deepEqual(snapshot(dir), before);
   assert.deepEqual(api.logs, []);
@@ -589,7 +532,7 @@ test('a bare repository is read like any other', async (t) => {
   gitIn(dir, ['clone', '--quiet', '--bare', `file://${dir}`, bare]);
   const api = await serve(t, bare);
   assert.deepEqual(await api.versions(), await source.versions());
-  assert.deepEqual(await api.compare(commits.first, commits.last), await source.compare(commits.first, commits.last));
+  for (const sha of [commits.first, commits.last]) assert.deepEqual(await api.files(sha), await source.files(sha));
 });
 
 test('a linked worktree shows the whole repository with its own HEAD', async (t) => {
@@ -607,16 +550,13 @@ test('a linked worktree shows the whole repository with its own HEAD', async (t)
 // --- read-only
 
 test('reading changes nothing in the repository', async (t) => {
-  const { dir, commits, ...api } = await serveOdd(t, (repo) => gitIn(repo, ['read-tree', 'HEAD']));
+  const { dir, ...api } = await serveOdd(t, (repo) => gitIn(repo, ['read-tree', 'HEAD']));
   const before = snapshot(dir);
   for (const file of ['HEAD', 'config', 'index', 'refs/heads/main']) assert.ok(before[join(dir, '.git', file)], file);
   const objects = gitIn(dir, ['count-objects', '-v']);
   const { versions } = await api.versions();
-  for (const { sha } of versions) {
-    await api.files(sha);
-    await api.compare(commits.first, sha);
-  }
-  assert.equal((await api.get('/api/repos/demo/sizes')).status, 200);
+  for (const { sha } of versions) await api.files(sha);
+  for (const route of ['sizes', 'history']) assert.equal((await api.get(`/api/repos/demo/${route}`)).status, 200);
   assert.deepEqual(snapshot(dir), before);
   assert.equal(gitIn(dir, ['count-objects', '-v']), objects);
 });

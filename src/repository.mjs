@@ -9,7 +9,7 @@ import { extensionShares } from './extensions.mjs';
 import { git, gitOrNull, linesOf, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
 import { readChanges, settle, totalSizes } from './totals.mjs';
-import { compareTrees, parseTree, sortByPath } from './tree.mjs';
+import { parseTree, sortByPath } from './tree.mjs';
 
 const FETCH_TIMEOUT_MS = 300_000;
 const SIZE_WAIT_MS = 30_000;
@@ -103,20 +103,10 @@ class Repository {
    */
   files(sha, signal) {
     return this.#read(async () => {
-      if (!(await this.#isKnown([sha]))) return null;
+      if (!(await this.#isKnown(sha))) return null;
       const tree = await this.#tree(sha);
-      await this.#loadSizes([sha], tree, signal);
+      await this.#loadSizes(sha, tree, signal);
       return { sha, files: sortByPath(tree).map((file) => ({ path: file.path, id: file.oid, size: this.#sizeOf(file) })) };
-    });
-  }
-
-  /** Every file of both versions with its status, or null when either is unknown. */
-  compare(from, to, signal) {
-    return this.#read(async () => {
-      if (!(await this.#isKnown([from, to]))) return null;
-      const [fromTree, toTree] = await Promise.all([this.#tree(from), this.#tree(to)]);
-      await this.#loadSizes([from, to], [...fromTree, ...toTree], signal);
-      return { from, to, files: compareTrees(fromTree, toTree, (file) => this.#sizeOf(file)) };
     });
   }
 
@@ -271,10 +261,8 @@ class Repository {
     return commits;
   }
 
-  async #isKnown(shas) {
-    if (!shas.every((sha) => SHA.test(sha))) return false;
-    const { firstParents } = await this.#loadHistory();
-    return shas.every((sha) => firstParents.has(sha));
+  async #isKnown(sha) {
+    return SHA.test(sha) && (await this.#loadHistory()).parents.has(sha);
   }
 
   // --- files and sizes
@@ -288,17 +276,17 @@ class Repository {
   }
 
   /**
-   * Fills #sizes for the files of the given versions. In a partial clone the missing
+   * Fills #sizes for the files of a version. In a partial clone the missing
    * blobs are fetched first, all in one request. What cannot be fetched stays unknown,
    * and so does what takes too long; that fetch goes on, for the next time.
    */
-  async #loadSizes(shas, files, signal) {
+  async #loadSizes(sha, files, signal) {
     const wanted = new Set(files.filter((file) => file.isBlob && !this.#sizes.has(file.oid)).map((file) => file.oid));
     if (!wanted.size) return;
-    let missing = await this.#missingBlobs(shas, wanted);
+    let missing = await this.#missingBlobs(sha, wanted);
     if (missing.length) {
       const absent = new Set(missing); // `wanted` may change before the queue gets there
-      const fetched = this.#enqueue(() => (signal?.aborted ? [...absent] : this.#fetchBlobs(shas, absent)));
+      const fetched = this.#enqueue(() => (signal?.aborted ? [...absent] : this.#fetchBlobs(sha, absent)));
       let timer;
       const tooLong = new Promise((resolve) => {
         timer = setTimeout(resolve, this.#sizeWaitMs, missing);
@@ -318,14 +306,14 @@ class Repository {
     }
   }
 
-  async #missingBlobs(shas, wanted) {
-    const output = await this.#git(['rev-list', '--objects', '--no-object-names', '--no-walk', '--missing=print', ...shas]);
+  async #missingBlobs(sha, wanted) {
+    const output = await this.#git(['rev-list', '--objects', '--no-object-names', '--no-walk', '--missing=print', sha]);
     return lines(output).filter((line) => line.startsWith('?')).map((line) => line.slice(1)).filter((oid) => wanted.has(oid));
   }
 
   /** Returns the blobs that are still missing afterwards. */
-  async #fetchBlobs(shas, wanted) {
-    const missing = await this.#missingBlobs(shas, wanted); // an earlier request may have brought them
+  async #fetchBlobs(sha, wanted) {
+    const missing = await this.#missingBlobs(sha, wanted); // an earlier request may have brought them
     if (!missing.length || !(await this.#isPartialClone())) return missing;
     try {
       await this.#network(
