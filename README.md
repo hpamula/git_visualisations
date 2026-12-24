@@ -23,22 +23,31 @@ node bin/git-visualisations.mjs --print-password
 
 The interface is in Polish; all its texts are in `public/strings.mjs`.
 
-- On the left every version (commit) of every branch and tag, newest first. Click one to
-  see its files; tick a second one to compare the two.
+- On the left every version (commit) of every branch and tag, newest first. Each is a bar
+  that shows the size of the whole repository in that version; the largest version takes the
+  full width. Point at a bar, or move with the arrow keys, to see its subject, date, tags and
+  size in the header. Click a version to see its files; click the dot on the left of another
+  one, or click it with Ctrl, to compare the two.
 - In the middle one thin bar per file, in the order of directories and indented by depth.
   Its length shows the size, on a base-2 logarithmic or a linear scale. All bars shown share
   one unit, chosen so that the one reaching furthest ends at the right edge; lengths can be
   compared at any depth.
+- Files can also be listed from the largest one ("największe"). Only the order changes: every
+  bar keeps its indent and its length. In a comparison the larger of the two sizes counts.
 - Point at a bar, or move with the arrow keys, to see the full name and the size in the header.
+  Above it is the size of the whole repository, in a comparison in both versions.
 - Click a file, or press Enter or Space on a bar, to pick it: the names and sizes of all picked
-  files are in one field below the list, ready to copy.
+  files are in one field below the list, ready to copy. Esc puts them all back.
 - The colour is the file's extension. The five most popular ones have their own colours, the
   same in every repository and version; the legend is in the header.
 - In a comparison a bar has a common part and a part that was added or removed. Files without
   changes are hidden, or shown as thinner bars.
 - The other view, "nazwy", has the name of every file inside a frame as long as the file is
-  large. The largest file shown takes the full width.
+  large. The largest file shown takes the full width. Versions are then listed by subject,
+  each with a thin bar below. The view and the scale are the same for files and versions; both
+  are remembered in the browser, and so is the order of files.
 - A light and a dark theme share one small palette, and every colour can be changed.
+- The button "skróty" lists all keyboard shortcuts.
 
 The popularity of an extension is the sum of its shares among the files of each configured
 repository, in the newest version of the default branch, so a large repository weighs as much
@@ -71,6 +80,12 @@ sizes are fetched when a version is opened, all in one request:
 ```sh
 git clone --filter=blob:none --no-checkout <url>
 ```
+
+The sizes of whole versions are counted only from what the clone already has; nothing is
+fetched for them. In a clone without file contents a version therefore has no bar until all
+its files are there, usually because it was opened. A note next to the list says how many
+versions have no known size, and the header how many files. A full clone has all the sizes
+from the start.
 
 Clones without directory listings (`--filter=tree:0`) are not supported.
 
