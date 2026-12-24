@@ -4,7 +4,7 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { readFileHistory } from './changes.mjs';
+import { describeChanges, readFileChanges } from './changes.mjs';
 import { extensionShares } from './extensions.mjs';
 import { git, gitOrNull, linesOf, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
@@ -14,7 +14,7 @@ import { parseTree, sortByPath } from './tree.mjs';
 const FETCH_TIMEOUT_MS = 300_000;
 const SIZE_WAIT_MS = 30_000;
 const PACK_IDLE_MS = 1000;
-const COMMITS_AT_ONCE = 2000; // bounds the memory for what they changed, and the time spent on it without a pause
+const COMMITS_AT_ONCE = 2000; // bounds the memory for what git says about them, and the time spent on it without a pause
 // Gives up on a silent HTTP connection long before the limit for a slow one.
 const HTTP_STALL = ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30'];
 const SHA = /^[0-9a-f]{40}$/;
@@ -43,6 +43,20 @@ async function removeAbandonedPacks(dir, before) {
   for (const [path, state] of added) {
     if (now.get(path) === state) rmSync(path, { force: true });
   }
+}
+
+/** Runs `task` one at a time. Calls made during a run share one more, which knows also what is new since then. */
+function oneAtATime(task) {
+  let last = Promise.resolve();
+  let next = null; // the run that has not begun yet
+  return () => {
+    next ??= last.then(() => {
+      next = null;
+      return task();
+    });
+    last = next.catch(() => {});
+    return next;
+  };
 }
 
 /** Opens a work tree, a linked work tree or a bare repository. */
@@ -76,9 +90,10 @@ class Repository {
   #sizes = new Map(); // blob id -> bytes
   #changes = new Map(); // commit -> { parent, bytes, unknown }: what it changed, see totals.mjs
   #totals = { history: null }; // the last answer of versionSizes(), when nothing was missing in it
-  #fileHistory = { history: null }; // the last answer of fileHistory()
-  #lastCount = Promise.resolve(); // the end of the last count of versions
-  #nextCount = null; // the one that has not begun yet
+  #fileChanges = new Map(); // commit -> { parent, added, changed, removed }: which files, see changes.mjs
+  #fileNumbers = new Map(); // path -> the number that stands for it there
+  #versionSizes = oneAtATime(() => this.#countVersions());
+  #fileHistory = oneAtATime(() => this.#readFileHistory());
   #queue = Promise.resolve(); // everything that talks to the remote, one at a time
   #reads = new Set(); // file lists being prepared
   #refreshing = null;
@@ -112,29 +127,15 @@ class Repository {
 
   /**
    * The size of every version: the sum of its files, null when some of them are not in the clone.
-   * Nothing is fetched for this. Calls made while the versions are being counted share one more count,
-   * which knows also what has come to the clone in the meantime.
+   * Nothing is fetched for this.
    */
   versionSizes() {
-    this.#nextCount ??= this.#lastCount.then(() => {
-      this.#nextCount = null;
-      return this.#countVersions();
-    });
-    this.#lastCount = this.#nextCount.catch(() => {});
-    return this.#nextCount;
+    return this.#versionSizes();
   }
 
-  /** What every commit did to which files, compared with its first parent; see readFileHistory(). */
-  async fileHistory() {
-    const history = await this.#loadHistory();
-    if (this.#fileHistory.history !== history) {
-      const { parents } = history;
-      const input = [...parents].map(([sha, [first]]) => (first ? `${sha} ${first}\n` : `${sha}\n`)).join('');
-      const output = await this.#git(
-        ['diff-tree', '--stdin', '-r', '--root', '--name-status', '-z', '--no-renames'], { input });
-      this.#fileHistory = { history, answer: readFileHistory(output, parents) };
-    }
-    return this.#fileHistory.answer;
+  /** What every commit did to which files, compared with its first parent; see describeChanges(). */
+  fileHistory() {
+    return this.#fileHistory();
   }
 
   /** Shares of extensions in the newest version of the default branch. Needs no file contents. */
@@ -333,7 +334,7 @@ class Repository {
     return value?.toString().trim() === 'true';
   }
 
-  // --- sizes of versions
+  // --- what commits changed
 
   async #countVersions() {
     const history = await this.#loadHistory();
@@ -359,24 +360,46 @@ class Repository {
     }
   }
 
-  /** Makes #changes hold exactly the given commits. Only those that are new there are read. */
+  /** Makes #changes hold exactly the given commits. */
   async #loadChanges(firstParents) {
-    for (const [sha, { parent }] of this.#changes) {
-      if (!firstParents.has(sha) || firstParents.get(sha) !== parent) this.#changes.delete(sha);
-    }
-    const added = [...firstParents].filter(([sha]) => !this.#changes.has(sha));
-    for (let start = 0; start < added.length; start += COMMITS_AT_ONCE) {
-      const part = added.slice(start, start + COMMITS_AT_ONCE);
-      const changes = readChanges(await this.#git(
-        // Submodules have no size, and for their settings git would read a file that a clone may lack.
-        ['diff-tree', '--stdin', '-r', '--root', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=all'],
-        { input: part.map(([sha, parent]) => (parent ? `${sha} ${parent}\n` : `${sha}\n`)).join('') },
-      ));
-      for (const [sha, parent] of part) {
+    // Submodules have no size, and for their settings git would read a file that a clone may lack.
+    const options = ['--raw', '--no-abbrev', '--ignore-submodules=all'];
+    for await (const { commits, output } of this.#newChanges(this.#changes, firstParents, options)) {
+      const changes = readChanges(output);
+      for (const [sha, parent] of commits) {
         const change = { parent, bytes: 0, unknown: [], ...changes.get(sha) }; // git says nothing about a commit without changes
         settle(change, this.#sizes); // the sooner, the less has to be remembered
         this.#changes.set(sha, change);
       }
+    }
+  }
+
+  async #readFileHistory() {
+    const { parents, firstParents } = await this.#loadHistory();
+    // Whatever the settings say, a submodule is a file like any other; reading them could need a file that a clone may lack.
+    const options = ['--name-status', '-z', '--ignore-submodules=none'];
+    for await (const { commits, output } of this.#newChanges(this.#fileChanges, firstParents, options)) {
+      const changes = readFileChanges(output, this.#fileNumbers);
+      for (const [sha, parent] of commits) {
+        this.#fileChanges.set(sha, { parent, added: [], changed: [], removed: [], ...changes.get(sha) });
+      }
+    }
+    return describeChanges(parents, this.#fileChanges, this.#fileNumbers);
+  }
+
+  /**
+   * Removes from `known` (commit -> { parent, ... }) what is not among the given commits any more, then gives
+   * in parts what git says about those that are not there yet, each compared with its first parent.
+   */
+  async *#newChanges(known, firstParents, options) {
+    for (const [sha, { parent }] of known) {
+      if (!firstParents.has(sha) || firstParents.get(sha) !== parent) known.delete(sha);
+    }
+    const added = [...firstParents].filter(([sha]) => !known.has(sha));
+    for (let start = 0; start < added.length; start += COMMITS_AT_ONCE) {
+      const commits = added.slice(start, start + COMMITS_AT_ONCE);
+      const input = commits.map(([sha, parent]) => (parent ? `${sha} ${parent}\n` : `${sha}\n`)).join('');
+      yield { commits, output: await this.#git(['diff-tree', '--stdin', '-r', '--root', '--no-renames', ...options], { input }) };
     }
   }
 
