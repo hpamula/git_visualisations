@@ -130,8 +130,9 @@ together('two groups of repositories', () => {
   });
 
   for (const [view, slot, gap] of [['bars', 6, 1], ['names', 24, 4]]) test(`a bar for each copy, in the colour of its repository: ${view}`, async (t) => {
-    const { page, problems } = await open(t, { view, address });
+    const { page, problems } = await open(t, { address });
     await waitForFiles(page, GROUPS);
+    if (view === 'names') await pickOption(page, 'nazwy');
     await pointAtNothing(page);
     const measure = () => page.locator('.files').evaluate((list) => {
       const { left } = list.getBoundingClientRect();
