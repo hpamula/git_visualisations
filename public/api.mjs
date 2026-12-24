@@ -35,7 +35,7 @@ const repoPath = (id, rest) => `repos/${encodeURIComponent(id)}/${rest}`;
 export const api = {
   login: (password) => call('login', { method: 'POST', body: { password } }),
   repos: () => call('repos'),
-  extensions: () => call('extensions'),
+  extensions: (ids) => call(`extensions?${new URLSearchParams(ids.map((id) => ['repo', id]))}`),
   versions: (id) => call(repoPath(id, 'versions')),
   refresh: (id) => call(repoPath(id, 'refresh'), { method: 'POST' }),
   files: (id, sha, signal) => call(repoPath(id, `files/${sha}`), { signal }),

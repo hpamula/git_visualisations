@@ -258,6 +258,7 @@ function smallRepo() {
 
 // The returned `mock` can be steered while running:
 //   extensions             the most popular ones, from the first
+//   rankings               ids joined with commas -> other ones for these repositories together
 //   failRefresh            true: refreshing answers 502
 //   delay(part, ms)        slows down requests whose address contains `part`
 //   fail(part, status, code)   answers them with an error; without a status: normally again
@@ -295,7 +296,10 @@ export async function startMock({ port = 0, password = randomBytes(24).toString(
     for (const [part, failure] of failures) if (url.pathname.includes(part)) return failure;
 
     if (url.pathname === '/api/repos') return { body: { repos: [...repos.values()].map(({ id, name }) => ({ id, name })) } };
-    if (url.pathname === '/api/extensions') return { body: { extensions: mock.extensions } };
+    if (url.pathname === '/api/extensions') {
+      const own = mock.rankings.get(url.searchParams.getAll('repo').join());
+      return { body: { extensions: own ?? mock.extensions } };
+    }
     const [, , , id, action, ...shas] = url.pathname.split('/').map(decodeURIComponent);
     const repo = repos.get(id);
     if (!repo || !shas.every((sha) => repo.find(sha))) return fail(404, 'not_found');
@@ -337,6 +341,7 @@ export async function startMock({ port = 0, password = randomBytes(24).toString(
     repos,
     requests: [],
     extensions: ['txt', 'mjs', 'css', 'html', 'json'],
+    rankings: new Map(),
     failRefresh: false,
     delay: (part, ms) => (ms ? delays.set(part, ms) : delays.delete(part)),
     fail: (part, status, code) => (status ? failures.set(part, fail(status, code)) : failures.delete(part)),

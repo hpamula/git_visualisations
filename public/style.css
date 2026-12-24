@@ -98,8 +98,21 @@ body {
   outline: none;
 }
 
-:focus-visible {
+/* Only while moving with Tab, see app.mjs. A list gets the frame as a whole, squares show the place in it. */
+:root[data-tabbing] :is(button, input, textarea):focus {
   outline: 2px solid var(--accent);
+}
+
+:root[data-tabbing] .marked:focus-within::after {
+  content: '';
+  position: absolute;
+  inset: -3px 0 0 -6px;
+  border: 2px solid var(--accent);
+  pointer-events: none;
+}
+
+:root[data-tabbing] #panel .marked:focus-within::after {
+  left: 0;
 }
 
 /* ---- Scrollbars */
@@ -271,10 +284,6 @@ input[type='range']::-moz-range-thumb {
   outline-color: var(--added);
 }
 
-.groups button:focus-visible {
-  outline: 2px solid var(--accent);
-}
-
 .heading.repo {
   justify-content: end;
 }
@@ -361,11 +370,6 @@ input[type='range']::-moz-range-thumb {
   --edge: 12px;
 }
 
-.files:focus-visible,
-.version:focus-visible {
-  outline: none;
-}
-
 /* A click on the whole strip with the squares adds a version to a comparison. */
 .check {
   position: absolute;
@@ -377,11 +381,11 @@ input[type='range']::-moz-range-thumb {
   color: var(--accent);
 }
 
-.version[aria-current] {
+.version.idle {
   cursor: default;
 }
 
-.version[aria-current] .subject {
+.version.idle .subject {
   color: var(--current);
 }
 
@@ -416,7 +420,7 @@ input[type='range']::-moz-range-thumb {
   background-color: var(--accent);
 }
 
-.version[aria-current] .part {
+.version.idle .part {
   background-color: var(--current);
 }
 
@@ -563,8 +567,8 @@ header {
 /* Scrolls when there is little room, so that the name of a file below it is always in sight. The frame around a button
    with the focus is 2 px wide, and what sticks out would be cut off. */
 .about {
-  margin: -2px -2px -2px 0;
-  padding: 2px 2px 2px 0;
+  margin: -2px;
+  padding: 2px;
   max-height: 30vh;
   overflow-y: auto;
 }
@@ -672,7 +676,21 @@ header {
   color: var(--fg);
 }
 
-.legend span {
+.legend.types {
+  gap: 0 4px;
+}
+
+.legend button {
+  padding: 0 4px;
+}
+
+.legend button[aria-pressed='true'] {
+  outline: 2px solid var(--own);
+  outline-offset: -2px;
+}
+
+.legend span,
+.legend button {
   overflow-wrap: anywhere;
 }
 
@@ -736,6 +754,10 @@ header {
   min-height: 71px;
   padding: 8px 12px 12px 0;
   border-top: 1px solid var(--muted);
+}
+
+.selection:not(:has(textarea:not([hidden]))) {
+  min-height: 38px;
 }
 
 .selection textarea {
@@ -935,6 +957,11 @@ header {
 
 .names .base {
   color: var(--accent);
+}
+
+.names .picked .base,
+.names.locked .base {
+  color: var(--current);
 }
 
 .unknown {

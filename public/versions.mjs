@@ -1,5 +1,5 @@
 // The list of versions: one or two of them selected, moved through with the keyboard.
-import { el, followPresses, visible } from './dom.mjs';
+import { el, followPresses, isRemoving, visible } from './dom.mjs';
 import { createSign, placeSquares, withMarks } from './marks.mjs';
 import { GROUP } from './rows.mjs';
 import { scales } from './scale.mjs';
@@ -39,9 +39,11 @@ function versionRow(version) {
   return row;
 }
 
-// Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { sha, subject, details, names }
-// of the version that is pointed at, null for none.
-export function createVersionList(onPick, onPoint) {
+// Rows are bars alone or names with bars, as chosen for files. `onPick` gets a sha and what to do with it: 'show',
+// 'join' (add it to a comparison or take it away) or 'remove' (put back the files that it changed). `onPoint` gets
+// { sha, subject, details, names } of the version that is pointed at, null for none. `onSpan` gets the shas of the two
+// ends of what Shift and arrows went over, or of the only one, and whether it has just begun.
+export function createVersionList(onPick, onPoint, onSpan) {
   const element = el('div', {
     class: 'versions', 'data-view': 'bars', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': strings.versions,
   });
@@ -49,6 +51,8 @@ export function createVersionList(onPick, onPoint) {
   let rows = new Map();
   let related = { picked: new Set(), pointed: new Set() }; // shas, see mark()
   let current = null; // the one row reachable with Tab
+  let idle = null; // sha, see setIdle()
+  let spanFrom = null; // sha where Shift and arrows began
 
   // ---- The size of the whole repository in each version, as a bar; the largest one fills the width.
 
@@ -178,7 +182,6 @@ export function createVersionList(onPick, onPoint) {
     for (const [sha, row] of rows) {
       const isSelected = selected.includes(sha);
       row.setAttribute('aria-selected', String(isSelected));
-      // The only one: picking it again changes nothing.
       if (isSelected && selected.length === 1) row.setAttribute('aria-current', 'true');
       else row.removeAttribute('aria-current');
     }
@@ -198,13 +201,14 @@ export function createVersionList(onPick, onPoint) {
     if (!row?.isConnected) return;
     setCurrent(row);
     row.focus({ preventScroll: true });
-    const join = target.closest('.check') || event.ctrlKey || event.metaKey || event.shiftKey;
-    onPick(row.dataset.sha, Boolean(join));
+    spanFrom = null;
+    const isJoining = target.closest('.check') || event.shiftKey;
+    onPick(row.dataset.sha, isRemoving(event) ? 'remove' : isJoining ? 'join' : 'show');
   });
 
   element.addEventListener('keydown', (event) => {
     const row = event.target.closest('.version');
-    if (!row || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!row || event.altKey || (isRemoving(event) && event.key !== 'Enter')) return;
     byKeys = true;
     const all = [...rows.values()];
     const targets = {
@@ -214,13 +218,18 @@ export function createVersionList(onPick, onPoint) {
       End: all.at(-1),
     };
     if (event.key in targets) {
-      if (targets[event.key]) {
-        setCurrent(targets[event.key]);
+      const target = targets[event.key];
+      const isNew = !event.shiftKey || !rows.has(spanFrom);
+      if (isNew) spanFrom = event.shiftKey ? row.dataset.sha : null;
+      if (target) {
+        setCurrent(target);
         current.focus();
+        if (event.shiftKey) onSpan([...new Set([spanFrom, target.dataset.sha])], isNew);
       }
-    } else if (event.key === 'Enter') onPick(row.dataset.sha, false);
-    else if (event.key === ' ') onPick(row.dataset.sha, true);
-    else return;
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      spanFrom = null;
+      onPick(row.dataset.sha, event.key === ' ' ? 'join' : isRemoving(event) ? 'remove' : 'show');
+    } else return;
     isKeyed = true;
     event.preventDefault();
   });
@@ -237,6 +246,15 @@ export function createVersionList(onPick, onPoint) {
     },
 
     setSelected,
+
+    // The version that a click would change nothing for, null for none.
+    setIdle(sha) {
+      if (sha === idle && (sha === null || rows.get(sha)?.classList.contains('idle'))) return;
+      rows.get(idle)?.classList.remove('idle');
+      idle = sha;
+      rows.get(idle)?.classList.add('idle');
+    },
+
     pointAtNone: () => point(null),
     pointAtFocus,
     pointAgain, // when there is more to tell about a version

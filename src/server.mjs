@@ -119,9 +119,11 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     return { status: 204, headers: { 'Set-Cookie': auth.sessionCookie() } };
   }
 
-  /** A repository that cannot be read does not spoil the ranking of the others. */
-  async function extensions() {
-    const shares = await Promise.all(repos.map(({ repository }) => repository.extensionShares().catch((error) => {
+  /** Of these repositories together, or of all. One that cannot be read does not spoil the ranking of the others. */
+  async function extensions(ids) {
+    if (!ids.every((id) => byId.has(id))) throw notFound('No such repository');
+    const chosen = ids.length ? [...new Set(ids)].map((id) => byId.get(id)) : repos.map(({ repository }) => repository);
+    const shares = await Promise.all(chosen.map((repository) => repository.extensionShares().catch((error) => {
       log(error.message);
       return new Map();
     })));
@@ -139,12 +141,12 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     }
   }
 
-  async function api(req, pathname, signal) {
+  async function api(req, pathname, query, signal) {
     const route = `${req.method} ${pathname}`;
     if (route === 'POST /api/login') return login(req);
     if (!auth.hasSession(req.headers.cookie)) throw new HttpError(401, 'unauthorized', 'Log in first');
     if (route === 'GET /api/repos') return json({ repos: repos.map(({ id, name }) => ({ id, name })) });
-    if (route === 'GET /api/extensions') return extensions();
+    if (route === 'GET /api/extensions') return extensions(query.getAll('repo'));
 
     const match = pathname.match(/^\/api\/repos\/([^/]+)\/(.+)$/);
     const repository = match && byId.get(match[1]);
@@ -170,10 +172,10 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
   }
 
   async function respond(req, signal) {
-    const pathname = req.url.split('?')[0];
+    const [pathname, query = ''] = req.url.split('?', 2);
     const isApi = pathname === '/api' || pathname.startsWith('/api/');
     checkOrigin(req, isApi);
-    if (isApi) return api(req, pathname, signal);
+    if (isApi) return api(req, pathname, new URLSearchParams(query), signal);
     if (req.method !== 'GET' && req.method !== 'HEAD') throw badRequest('Method not supported');
     return readStatic(publicDir, pathname);
   }

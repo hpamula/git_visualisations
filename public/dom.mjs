@@ -31,6 +31,9 @@ export function choice(label, options, onPick) {
   return { element, set };
 }
 
+// With Ctrl, or Command, a click or a key takes away what it adds otherwise.
+export const isRemoving = (event) => event.ctrlKey || event.metaKey;
+
 // Rows are thin, so the button of the mouse may go up on the next one, and then the click belongs to neither
 // of them. It means the row where the button went down, unless the pointer went further away.
 export function followPresses(element) {
