@@ -24,6 +24,14 @@ export function formatSize(bytes) {
   return text.replace('.', ',');
 }
 
+// The size of a file; in a comparison of a changed one, both sizes.
+export function sizeText({ status, size, fromSize, toSize }) {
+  const text = (bytes) => (bytes === null ? strings.noContent : formatSize(bytes));
+  if (!status) return text(size);
+  if (status === 'changed') return `${text(fromSize)} → ${text(toSize)}`;
+  return text(status === 'removed' ? fromSize : toSize);
+}
+
 export const strings = {
   loading: 'wczytuję…',
 
@@ -49,6 +57,10 @@ export const strings = {
     fg: 'tekst',
     muted: 'przygaszony',
     accent: 'akcent',
+    ext2: 'rozszerzenie 2',
+    ext3: 'rozszerzenie 3',
+    ext4: 'rozszerzenie 4',
+    ext5: 'rozszerzenie 5',
     added: 'dodane',
     removed: 'usunięte',
   },
@@ -56,6 +68,9 @@ export const strings = {
   sliders: ['odcień', 'nasycenie', 'jasność'],
   resetColors: 'przywróć domyślne',
 
+  fileList: 'pliki',
+  extension: (extension) => `.${extension}`,
+  otherExtensions: 'pozostałe',
   files: (n) => count(n, 'plik', 'pliki', 'plików'),
   added: (n) => `+${count(n, 'dodany', 'dodane', 'dodanych')}`,
   removed: (n) => `−${count(n, 'usunięty', 'usunięte', 'usuniętych')}`,
@@ -64,6 +79,8 @@ export const strings = {
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
   scope: 'zakres',
   scopes: { changes: 'różnice', all: 'wszystkie' },
+  view: 'widok',
+  views: { bars: 'paski', names: 'nazwy' },
   scale: 'skala',
   scales: { logarithmic: 'log₂', linear: 'liniowa' },
   noChanges: 'te wersje mają takie same pliki',

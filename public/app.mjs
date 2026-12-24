@@ -206,6 +206,16 @@ document.addEventListener('visibilitychange', () => {
 
 // ---- Files of the selected versions
 
+let extensions = null; // a promise: asked for once, so that colours keep their meaning until the page is reloaded
+
+function loadExtensions() {
+  extensions ??= api.extensions().then((data) => {
+    colors.setExtensions(data.extensions);
+    view.setExtensions(data.extensions);
+  }).catch(() => { extensions = null; }); // files are shown without them; the next list asks again
+  return extensions;
+}
+
 let shownKey = null; // what is on the screen or on its way; null when it should be asked for again
 let askedKey = null;
 let retries = 0;
@@ -229,9 +239,14 @@ async function showFiles() {
   shownKey = key;
   view.showLoading();
   try {
-    const { files } = await newest('files', (signal) => (older
-      ? api.compare(repo.id, older.sha, newer.sha, signal)
-      : api.files(repo.id, newer.sha, signal)));
+    const files = await newest('files', async (signal) => {
+      const [data] = await Promise.all([
+        older ? api.compare(repo.id, older.sha, newer.sha, signal) : api.files(repo.id, newer.sha, signal),
+        loadExtensions(),
+      ]);
+      signal.throwIfAborted();
+      return data.files;
+    });
     if (older) view.showComparison(repo.id, older, newer, files);
     else view.showVersion(repo.id, newer, files);
     // Sizes may be missing because the server is still fetching them or is offline: ask again, first

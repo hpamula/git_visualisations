@@ -17,7 +17,7 @@ export function setUp() {
   after(() => shared.browser.close());
 
   // Opens the interface with its own mock server and closes both at the end of the test.
-  shared.open = async (t, { theme = 'dark', width = 1440, address = '', logIn = true, storage, prepare } = {}) => {
+  shared.open = async (t, { theme = 'dark', width = 1440, address = '', logIn = true, storage, view, prepare } = {}) => {
     const mock = await startMock();
     prepare?.(mock);
     const context = await shared.browser.newContext({ colorScheme: theme, viewport: { width, height: 900 } });
@@ -27,6 +27,7 @@ export function setUp() {
     });
     context.setDefaultTimeout(5000);
     if (storage) await context.addInitScript((value) => localStorage.setItem('git-visualisations', value), JSON.stringify(storage));
+    if (view) await context.addInitScript((value) => localStorage.setItem('git-visualisations.view', value), view);
     const page = await context.newPage();
     const problems = [];
     page.on('pageerror', (error) => problems.push(String(error)));
@@ -40,6 +41,32 @@ export function setUp() {
   };
   return shared;
 }
+
+// What a file's bar should be coloured with, for the ranking of the mock server.
+export function colorOf(path, ranking = ['txt', 'mjs', 'css', 'html', 'json']) {
+  const extension = /[^/]\.([^./]+)$/.exec(path)?.[1].toLowerCase();
+  return ['accent', 'ext2', 'ext3', 'ext4', 'ext5'][ranking.indexOf(extension)] ?? 'muted';
+}
+
+// The parts of a file's bar in bytes: [{ role, from, to }], or null without a known size.
+export const inOneVersion = ({ path, size }) => (size === null ? null : [{ role: colorOf(path), from: 0, to: size }]);
+
+export function inComparison({ path, status, fromSize, toSize }) {
+  if (status === 'added') return toSize === null ? null : [{ role: 'added', from: 0, to: toSize }];
+  if (status === 'removed') return [{ role: 'removed', from: 0, to: fromSize }];
+  if (status === 'same') return [{ role: colorOf(path), from: 0, to: toSize }];
+  const [low, high] = [Math.min(fromSize, toSize), Math.max(fromSize, toSize)];
+  if (low === high) return [{ role: colorOf(path), from: 0, to: low }];
+  return [{ role: colorOf(path), from: 0, to: low }, { role: toSize > fromSize ? 'added' : 'removed', from: low, to: high }];
+}
+
+export const SCALES = {
+  'log₂': (size, max) => Math.log2(size + 1) / Math.log2(max + 1),
+  liniowa: (size, max) => size / max,
+};
+
+export const pickOption = (page, name) => page.locator('.options').getByText(name, { exact: true }).click();
+export const headerHeight = (page) => page.locator('header').evaluate((header) => header.clientHeight);
 
 export const title = (page) => page.locator('header .title');
 export const versions = (page) => page.locator('.version');

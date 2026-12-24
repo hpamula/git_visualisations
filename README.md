@@ -25,11 +25,22 @@ The interface is in Polish; all its texts are in `public/strings.mjs`.
 
 - On the left every version (commit) of every branch and tag, newest first. Click one to
   see its files; tick a second one to compare the two.
-- In the middle one row per file, with its full path, indented by its depth. The bar around
-  the name shows the size, on a base-2 logarithmic or a linear scale; the largest file
-  shown takes the full width.
-- In a comparison the bar has a common part and a part that was added or removed.
+- In the middle one thin bar per file, in the order of directories and indented by depth.
+  Its length shows the size, on a base-2 logarithmic or a linear scale. All bars shown share
+  one unit, chosen so that the one reaching furthest ends at the right edge; lengths can be
+  compared at any depth.
+- Point at a bar, or move with the arrow keys, to see the full name and the size in the header.
+- The colour is the file's extension. The five most popular ones have their own colours, the
+  same in every repository and version; the legend is in the header.
+- In a comparison a bar has a common part and a part that was added or removed. Files without
+  changes are hidden, or shown as thinner bars.
+- The other view, "nazwy", has the name of every file inside a frame as long as the file is
+  large. The largest file shown takes the full width.
 - A light and a dark theme share one small palette, and every colour can be changed.
+
+The popularity of an extension is the sum of its shares among the files of each configured
+repository, in the newest version of the default branch, so a large repository weighs as much
+as a small one. It is read once, when the page is opened.
 
 ## Configure
 

@@ -65,7 +65,7 @@ together('behaviour', () => {
   });
 
   test('sizes that arrive late are asked for again', async (t) => {
-    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    const { mock, page } = await shared.open(t, { view: 'names', address: '#repo=garden' });
     await waitForFiles(page, 'Hostile');
     await refreshed(page);
     const repo = mock.repos.get('garden');
@@ -97,7 +97,7 @@ together('behaviour', () => {
   });
 
   test('versions that disappear and come back', async (t) => {
-    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    const { mock, page } = await shared.open(t, { view: 'names', address: '#repo=garden' });
     await waitForFiles(page, 'Hostile');
     await refreshed(page);
     const repo = mock.repos.get('garden');
@@ -122,7 +122,7 @@ together('behaviour', () => {
     await page.locator('.swatch').first().click();
     await page.locator('.repos button').first().focus();
     const seen = new Set();
-    for (let i = 0; i < 45; i += 1) {
+    for (let i = 0; i < 70; i += 1) {
       await page.keyboard.press('Tab');
       const { kind, outline } = await page.evaluate(() => {
         const element = document.activeElement;
@@ -132,7 +132,7 @@ together('behaviour', () => {
       seen.add(kind.trim());
       assert.match(outline, /rgb\(77, 163, 255\) solid 2px/, kind);
     }
-    for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', 'DIV  files']) {
+    for (const kind of ['BUTTON button', 'DIV  version', 'BUTTON button swatch', 'INPUT text mono', 'INPUT range', 'DIV  files bars']) {
       assert.ok(seen.has(kind), `${kind} is reachable: ${[...seen]}`);
     }
   });

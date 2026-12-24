@@ -1,6 +1,9 @@
+// The view with names: frames around them, from the left edge.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readPixels, setUp, together, THEMES, versions, waitForFiles, WIDTHS } from './browser.mjs';
+import {
+  headerHeight, inComparison, inOneVersion, pickOption, readPixels, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+} from './browser.mjs';
 
 const shared = setUp();
 const EPSILON = 0.04; // px: the browser keeps lengths in 1/64 px
@@ -56,11 +59,6 @@ function near(actual, expected, message) {
   assert.ok(Math.abs(actual - expected) <= EPSILON, `${message}: ${actual} instead of ${expected}`);
 }
 
-const SCALES = {
-  'log₂': (size, max) => Math.log2(size + 1) / Math.log2(max + 1),
-  liniowa: (size, max) => size / max,
-};
-
 function checkRows({ steady, width, rows }, files, expectedParts, scale) {
   assert.ok(steady, 'groups out of sight take exactly their place');
   assert.equal(rows.length, files.length);
@@ -98,25 +96,11 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
   return { thin };
 }
 
-const useScale = (page, name) => page.locator('.options').getByText(name, { exact: true }).click();
-const headerHeight = (page) => page.locator('header').evaluate((header) => header.clientHeight);
-
-const inOneVersion = (file) => (file.size === null ? null : [{ role: 'accent', from: 0, to: file.size }]);
-
-function inComparison({ status, fromSize, toSize }) {
-  if (status === 'added') return toSize === null ? null : [{ role: 'added', from: 0, to: toSize }];
-  if (status === 'removed') return [{ role: 'removed', from: 0, to: fromSize }];
-  if (status === 'same') return [{ role: 'muted', from: 0, to: toSize }];
-  const [low, high] = [Math.min(fromSize, toSize), Math.max(fromSize, toSize)];
-  if (low === high) return [{ role: 'accent', from: 0, to: low }];
-  return [{ role: 'accent', from: 0, to: low }, { role: toSize > fromSize ? 'added' : 'removed', from: low, to: high }];
-}
-
 together('layout', () => {
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
       test(`one version: ${theme}, ${width} px`, async (t) => {
-        const { mock, page, problems } = await shared.open(t, { theme, width });
+        const { mock, page, problems } = await shared.open(t, { theme, width, view: 'names' });
         const repo = mock.repos.get('landscape');
         await waitForFiles(page, repo.find(repo.head).subject);
         const { files } = repo.files(repo.head);
@@ -124,13 +108,13 @@ together('layout', () => {
 
         const facts = await page.locator('.facts').innerText();
         assert.match(facts, new RegExp(`${repo.head.slice(0, 8)}[^]*${files.length} plik[^]*największy plik: 20,0 MB`));
-        assert.ok(await headerHeight(page) <= 60, 'at most two lines');
+        assert.ok(await headerHeight(page) <= (width === 1440 ? 60 : 96), 'two lines, in a narrow window four');
 
         const background = await page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor);
         assert.equal(background, theme === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(255, 255, 255)');
         assert.equal(await page.locator('#panel').evaluate((panel) => panel.offsetWidth), 320);
 
-        await useScale(page, 'liniowa');
+        await pickOption(page, 'liniowa');
         const { thin } = checkRows(await measure(page), files, inOneVersion, 'liniowa');
         assert.ok(thin > 1000, 'typical files are thinner than a pixel: no minimum');
         await page.setViewportSize({ width: width - 137, height: 700 });
@@ -139,7 +123,7 @@ together('layout', () => {
       });
 
       test(`comparison: ${theme}, ${width} px`, async (t) => {
-        const { mock, page, problems } = await shared.open(t, { theme, width });
+        const { mock, page, problems } = await shared.open(t, { theme, width, view: 'names' });
         const repo = mock.repos.get('landscape');
         await waitForFiles(page, repo.find(repo.head).subject);
         const older = repo.versions().versions[300].sha;
@@ -157,7 +141,7 @@ together('layout', () => {
           assert.equal(row.sign, signs[different[index].status]);
           near(row.pathLeft - row.nameLeft, gap, 'a constant gap for the sign');
         });
-        assert.ok(await headerHeight(page) <= 60, 'at most two lines');
+        assert.ok(await headerHeight(page) <= (width === 1440 ? 60 : 96), 'two lines, in a narrow window four');
         const [from, to] = await page.locator('.side').allInnerTexts();
         assert.ok(from.startsWith(older.slice(0, 8)) && to.startsWith(repo.head.slice(0, 8)), 'older → newer');
         for (const status of ['added', 'removed', 'changed']) {
@@ -165,14 +149,14 @@ together('layout', () => {
           assert.match(await page.locator(`.facts .${status}`).innerText(), new RegExp(`^.${count} `));
         }
 
-        await useScale(page, 'liniowa');
+        await pickOption(page, 'liniowa');
         checkRows(await measure(page), different, inComparison, 'liniowa');
         await page.getByText('wszystkie', { exact: true }).click();
         const all = await measure(page);
         checkRows(all, files, inComparison, 'liniowa');
         all.rows.forEach((row) => near(row.pathLeft - row.nameLeft, gap, 'the same gap without a sign'));
         assert.match(await page.locator('.facts').innerText(), /największy plik: 20,0 MB/);
-        await useScale(page, 'log₂');
+        await pickOption(page, 'log₂');
         checkRows(await measure(page), files, inComparison, 'log₂');
         assert.deepEqual(problems, []);
       });
@@ -180,10 +164,10 @@ together('layout', () => {
   }
 
   test('every kind of change, and unknown sizes', async (t) => {
-    const { mock, page } = await shared.open(t, { address: '#repo=garden' });
+    const { mock, page } = await shared.open(t, { view: 'names', address: '#repo=garden' });
     const repo = mock.repos.get('garden');
     await waitForFiles(page, 'Hostile');
-    await useScale(page, 'liniowa');
+    await pickOption(page, 'liniowa');
     const one = await measure(page);
     const unknown = one.rows.find((row) => row.path === 'not-downloaded.bin');
     assert.deepEqual([unknown.unknown, unknown.parts], ['brak treści', []]);
@@ -204,6 +188,7 @@ together('layout', () => {
     assert.deepEqual(roles('old.txt'), ['removed']);
     assert.deepEqual(roles('rewritten.txt'), ['accent']);
     assert.deepEqual(roles('README.md'), ['muted']);
+    assert.deepEqual(roles('src/index.mjs'), ['ext2']);
 
     await page.setViewportSize({ width: 900, height: 900 });
     const cut = await page.locator('.side .mono').evaluateAll((shas) => shas.some((sha) => {
@@ -216,31 +201,31 @@ together('layout', () => {
   });
 
   test('the scale is chosen in the header and remembered', async (t) => {
-    const { page, problems } = await shared.open(t);
+    const { page, problems } = await shared.open(t, { view: 'names' });
     await waitForFiles(page, /./);
     const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
     const list = page.locator('.files');
-    assert.deepEqual(await picked(), ['log₂']);
+    assert.deepEqual(await picked(), ['nazwy', 'log₂']);
     await list.evaluate((element) => { element.scrollTop = 4000; });
-    await useScale(page, 'liniowa');
+    await pickOption(page, 'liniowa');
     assert.equal(await list.evaluate((element) => element.scrollTop), 4000, 'the place stays');
     await page.reload();
     await waitForFiles(page, /./);
-    assert.deepEqual(await picked(), ['liniowa']);
+    assert.deepEqual(await picked(), ['nazwy', 'liniowa']);
     await versions(page).nth(2).locator('.check').click();
     await waitForFiles(page, '→');
-    assert.deepEqual(await picked(), ['różnice', 'liniowa']);
+    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'liniowa']);
     await page.evaluate(() => localStorage.setItem('git-visualisations.scale', 'constructor'));
     await page.reload();
     await waitForFiles(page, '→');
-    assert.deepEqual(await picked(), ['różnice', 'log₂']);
+    assert.deepEqual(await picked(), ['różnice', 'nazwy', 'log₂']);
     assert.deepEqual(problems, []);
   });
 
   // What is painted: walls of 1 px, a hole that is gone under 2 px, letters that nothing crosses.
   test('frames on the screen', async (t) => {
     // A failed refresh, because a successful one would draw the rows again.
-    const { page } = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; } });
+    const { page } = await shared.open(t, { view: 'names', address: '#repo=garden', prepare: (server) => { server.failRefresh = true; } });
     await waitForFiles(page, 'Hostile');
     await page.getByText('nie udało się odświeżyć').waitFor();
     await waitForFiles(page, 'Hostile');
@@ -295,6 +280,7 @@ together('layout', () => {
     };
     const { page } = await shared.open(t, {
       width: 900,
+      view: 'names',
       address: '#repo=meadow',
       prepare: ({ repos }) => Object.entries(names).forEach(([subject, path], index) => repos.get('meadow')
         .commit(subject, { [Object.values(names)[index - 1] ?? 'none']: null, [path]: 100 })),
@@ -314,7 +300,7 @@ together('layout', () => {
 
   test('directories written from right to left keep their order', async (t) => {
     const { page } = await shared.open(t, {
-      address: '#repo=meadow', prepare: ({ repos }) => repos.get('meadow').commit('Right to left', { 'אבג/דהו/file.txt': 5 }),
+      view: 'names', address: '#repo=meadow', prepare: ({ repos }) => repos.get('meadow').commit('Right to left', { 'אבג/דהו/file.txt': 5 }),
     });
     await waitForFiles(page, 'Right to left');
     const [first, second] = await page.locator('.segment').evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().left));
@@ -323,7 +309,7 @@ together('layout', () => {
   });
 
   test('hostile names are text in one row, not cut and not wrapped', async (t) => {
-    const { page, problems } = await shared.open(t, { address: '#repo=garden', width: 900 });
+    const { page, problems } = await shared.open(t, { view: 'names', address: '#repo=garden', width: 900 });
     await waitForFiles(page, '<b>Hostile</b> names<U+202E> and a subject');
     const { rows } = await measure(page);
     const paths = rows.map((row) => row.path);
@@ -344,8 +330,8 @@ together('layout', () => {
   });
 });
 
-test('3000 files are on the screen within half a second of the answer', async (t) => {
-  const { mock, page } = await shared.open(t);
+for (const view of ['bars', 'names']) test(`3000 files are on the screen within half a second of the answer: ${view}`, async (t) => {
+  const { mock, page } = await shared.open(t, { view });
   const repo = mock.repos.get('landscape');
   await waitForFiles(page, repo.find(repo.head).subject);
   const { sha } = repo.versions().versions[3];

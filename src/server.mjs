@@ -3,8 +3,10 @@ import { createServer as createHttpServer } from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import { createAuth } from './auth.mjs';
+import { mostPopular } from './extensions.mjs';
 
 const MAX_BODY_BYTES = 4096;
+const MAX_EXTENSIONS = 5;
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
 
 const SECURITY_HEADERS = {
@@ -113,6 +115,15 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     return { status: 204, headers: { 'Set-Cookie': auth.sessionCookie() } };
   }
 
+  /** A repository that cannot be read does not spoil the ranking of the others. */
+  async function extensions() {
+    const shares = await Promise.all(repos.map(({ repository }) => repository.extensionShares().catch((error) => {
+      log(error.message);
+      return new Map();
+    })));
+    return json({ extensions: mostPopular(shares, MAX_EXTENSIONS) });
+  }
+
   async function refresh(req, repository) {
     await readBody(req);
     try {
@@ -129,6 +140,7 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
     if (route === 'POST /api/login') return login(req);
     if (!auth.hasSession(req.headers.cookie)) throw new HttpError(401, 'unauthorized', 'Log in first');
     if (route === 'GET /api/repos') return json({ repos: repos.map(({ id, name }) => ({ id, name })) });
+    if (route === 'GET /api/extensions') return extensions();
 
     const match = pathname.match(/^\/api\/repos\/([^/]+)\/(.+)$/);
     const repository = match && byId.get(match[1]);

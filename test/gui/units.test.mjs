@@ -3,8 +3,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { hexToHsl, hslToHex, parseHex } from '../../public/colors.mjs';
 import { visible, visiblePath } from '../../public/dom.mjs';
-import { largest, parts, scales } from '../../public/scale.mjs';
-import { errorText, formatDate, formatSize, strings } from '../../public/strings.mjs';
+import { largest, parts, scales, unit } from '../../public/scale.mjs';
+import { errorText, formatDate, formatSize, sizeText, strings } from '../../public/strings.mjs';
 import { pick } from '../../public/versions.mjs';
 import { comparePaths } from '../support/mock-server.mjs';
 
@@ -36,21 +36,40 @@ test('both scales start at zero and give the largest file the whole width', () =
 });
 
 test('the bar of a file in one version and in a comparison', () => {
-  assert.deepEqual(parts({ size: 10 }), [{ role: 'accent', from: 0, to: 10 }]);
+  assert.deepEqual(parts({ size: 10 }, 'ext5'), [{ role: 'ext5', from: 0, to: 10 }]);
   assert.equal(parts({ size: null }), null);
-  const compare = (status, fromSize, toSize) => parts({ status, fromSize, toSize });
+  const compare = (status, fromSize, toSize) => parts({ status, fromSize, toSize }, 'ext2');
   assert.deepEqual(compare('added', null, 5), [{ role: 'added', from: 0, to: 5 }]);
   assert.deepEqual(compare('removed', 5, null), [{ role: 'removed', from: 0, to: 5 }]);
-  assert.deepEqual(compare('same', 5, 5), [{ role: 'muted', from: 0, to: 5 }]);
-  assert.deepEqual(compare('changed', 5, 5), [{ role: 'accent', from: 0, to: 5 }]);
-  assert.deepEqual(compare('changed', 5, 8), [{ role: 'accent', from: 0, to: 5 }, { role: 'added', from: 5, to: 8 }]);
-  assert.deepEqual(compare('changed', 8, 5), [{ role: 'accent', from: 0, to: 5 }, { role: 'removed', from: 5, to: 8 }]);
+  assert.deepEqual(compare('same', 5, 5), [{ role: 'ext2', from: 0, to: 5 }]);
+  assert.deepEqual(compare('changed', 5, 5), [{ role: 'ext2', from: 0, to: 5 }]);
+  assert.deepEqual(compare('changed', 5, 8), [{ role: 'ext2', from: 0, to: 5 }, { role: 'added', from: 5, to: 8 }]);
+  assert.deepEqual(compare('changed', 8, 5), [{ role: 'ext2', from: 0, to: 5 }, { role: 'removed', from: 5, to: 8 }]);
   for (const unknown of [compare('added', null, null), compare('changed', null, 5), compare('changed', 5, null)]) {
     assert.equal(unknown, null);
   }
   assert.equal(largest([{ size: 3 }, { size: null }, { size: 9 }]), 9);
   assert.equal(largest([{ size: null }]), null);
   assert.equal(largest([{ status: 'changed', fromSize: 20, toSize: 3 }]), 20);
+});
+
+test('bars with an indent share one unit', () => {
+  const bars = [{ indent: 0, value: 1 }, { indent: 100, value: 0.95 }, { indent: 800, value: 0.1 }, { indent: 5000, value: 0 }];
+  assert.equal(unit(bars, 1000), 900 / 0.95, 'the bar that reaches furthest decides');
+  assert.equal(unit(bars, 850), 500);
+  assert.equal(unit(bars, 500), 0, 'never negative');
+  assert.equal(unit([], 1000), 0);
+  assert.equal(unit([{ indent: 0, value: 0 }], 1000), 0);
+});
+
+test('the sizes next to a name', () => {
+  assert.equal(sizeText({ size: 2048 }), '2,0 KB');
+  assert.equal(sizeText({ size: null }), 'brak treści');
+  assert.equal(sizeText({ status: 'added', fromSize: null, toSize: 5 }), '5 B');
+  assert.equal(sizeText({ status: 'removed', fromSize: 5, toSize: null }), '5 B');
+  assert.equal(sizeText({ status: 'same', fromSize: 5, toSize: 5 }), '5 B');
+  assert.equal(sizeText({ status: 'changed', fromSize: 5, toSize: 5 }), '5 B → 5 B');
+  assert.equal(sizeText({ status: 'changed', fromSize: null, toSize: 1024 }), 'brak treści → 1,0 KB');
 });
 
 test('picking versions', () => {
@@ -101,7 +120,7 @@ test('the palette is the only place with colours, and there are no pop-ups', asy
     if (name === 'style.css') {
       text = text.replace(/\/\* The palette:.*?\/\* End of the palette\. \*\//s, () => { palettes += 1; return ''; });
       for (const [, property, value] of text.matchAll(/([\w-]*(?:color|background|border|outline|shadow|text-decoration)[\w-]*):\s*([^;{}]+);/g)) {
-        const rest = value.replace(/var\(--(?:(?:dark|light)-)?(?:bg|fg|muted|accent|added|removed)\)/g, '')
+        const rest = value.replace(/var\(--(?:(?:dark|light)-)?(?:bg|fg|muted|accent|ext[2-5]|added|removed)\)/g, '')
           .replace(/(?<![\w-])(?:0|-?\d+px|solid|inset|none|underline|wavy|collapse|light|dark|border-box)\b/g, '').trim();
         assert.equal(rest, '', `${name}: ${property}: ${value}`);
       }

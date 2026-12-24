@@ -1,84 +1,40 @@
-// The main view: a header, and one row per file: its name inside a bar as long as the file is large.
-import { choice, el, visible, visiblePath } from './dom.mjs';
-import { largest, parts, scales } from './scale.mjs';
-import { formatDate, strings } from './strings.mjs';
+// The main view: a header, and the list of files in one of two views, in one of two scales.
+import { choice, el, visible } from './dom.mjs';
+import { EXTENSION_COLORS } from './extensions.mjs';
+import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
+import { largest, parts, scales, unit } from './scale.mjs';
+import { formatDate, sizeText, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
 
-const MARGIN = 6; // px from the left edge to a name
-const INDENT = 16; // px per directory level
-const ROW = 24; // px from one row to the next, as in style.css
-const GROUP = 100; // rows
-const SCALE_KEY = 'git-visualisations.scale'; // in localStorage
-
-const depthOf = (file) => file.path.split('/').length - 1;
-const nameStart = (file) => MARGIN + depthOf(file) * INDENT;
-
-const isAscii = (text) => /^[ -~]*$/.test(text);
-
-// Names written from right to left must not change places with each other, so each one stands apart.
-const directories = (path) => (isAscii(path) ? [path]
-  : path.split('/').slice(0, -1).flatMap((name) => [el('span', { class: 'segment' }, name), '/']));
-
-// The parts of the bar stand side by side; the name lies over them.
-function fileRow(file, length) {
-  const segments = parts(file);
-  const row = el('li', { class: 'file' });
-  for (const { role, from, to } of segments ?? []) {
-    const part = el('span', { class: `part ${role}` });
-    part.style.setProperty('width', `${(length(to) - length(from)) * 100}%`);
-    row.append(part);
-  }
-
-  const name = el('div', { class: 'name' });
-  name.style.setProperty('left', `${nameStart(file)}px`);
-  if (file.status) name.append(el('span', { class: `sign ${file.status}` }, strings.signs[file.status]));
-  const path = visiblePath(file.path);
-  const slash = path.lastIndexOf('/') + 1;
-  if (slash) name.append(el('span', { class: 'directory' }, ...directories(path.slice(0, slash))));
-  name.append(el('span', { class: 'base' }, path.slice(slash)));
-  if (!segments) name.append(el('span', { class: 'unknown' }, strings.noContent));
-  row.append(name);
-  return row;
-}
-
-// Rows come in groups, and the browser skips the work for groups out of sight (content-visibility),
-// so that thousands of files appear at once and still can be searched with the browser's own search.
-// A skipped group has no known width, hence `longest`: the room taken by the longest name, in px.
-function fileGroups(files, length, font) {
-  const pen = document.createElement('canvas').getContext('2d');
-  pen.font = font;
-  const column = pen.measureText('0').width; // the font has a fixed width, at least for ASCII
-  let longest = 0;
-  for (const file of files) {
-    const path = visiblePath(file.path);
-    const extra = (file.status ? 2 : 0) + (parts(file) ? 0 : 2 + strings.noContent.length);
-    const width = isAscii(path) ? path.length * column : pen.measureText(path).width;
-    longest = Math.max(longest, Math.ceil(nameStart(file) + width + extra * column));
-  }
-
-  const groups = [];
-  for (let start = 0; start < files.length; start += GROUP) {
-    const rows = files.slice(start, start + GROUP);
-    const group = el('ul', {}, ...rows.map((file) => fileRow(file, length)));
-    group.style.setProperty('height', `${rows.length * ROW}px`);
-    group.style.setProperty('--longest', `${longest}px`);
-    groups.push(group);
-  }
-  return groups;
-}
-
-function savedScale() {
+// A switch in the header whose choice is remembered in localStorage; the first option is the default.
+function rememberedChoice(name, caption, options, onPick) {
+  const key = `git-visualisations.${name}`;
+  let [picked] = Object.keys(options);
   try {
-    const saved = localStorage.getItem(SCALE_KEY);
-    if (Object.hasOwn(scales, saved)) return saved;
+    const saved = localStorage.getItem(key);
+    if (Object.hasOwn(options, saved)) picked = saved;
   } catch { /* no storage: default */ }
-  return 'logarithmic';
+  const { element, set } = choice(caption, Object.entries(options), (value) => {
+    picked = value;
+    set(picked);
+    try {
+      localStorage.setItem(key, picked);
+    } catch { /* works without storage, only not remembered */ }
+    onPick();
+  });
+  element.prepend(el('span', {}, `${caption}:`));
+  set(picked);
+  return { element, value: () => picked };
 }
 
 export function createView(element) {
   let shown = null; // { files, comparison } on the screen
+  let files = []; // those of them that are in the list
+  let rows = []; // their elements
+  let bars = []; // { indent, value } of each, in the view of bars
+  let pointed = -1; // index of the file whose name is in the header
+  let extensions = [];
   let scope = 'changes';
-  let scale = savedScale();
   let place = null; // what the scroll position belongs to
   let notice = '';
   let loading = false;
@@ -88,52 +44,149 @@ export function createView(element) {
   const scopeChoice = choice(strings.scope, Object.entries(strings.scopes), (value) => {
     scope = value;
     showFiles();
-    list.scrollTop = 0;
+    toTop();
   });
-  const scaleChoice = choice(strings.scale, Object.entries(strings.scales), (value) => {
-    scale = value;
-    try {
-      localStorage.setItem(SCALE_KEY, scale);
-    } catch { /* works without storage, only not remembered */ }
+  const viewChoice = rememberedChoice('view', strings.view, strings.views, () => {
+    const row = list.scrollTop / ROW[list.dataset.view];
     showFiles();
+    list.scrollTop = row * ROW[list.dataset.view]; // the same files stay in sight
   });
-  scaleChoice.element.prepend(el('span', {}, `${strings.scale}:`));
-  const options = el('div', { class: 'options' }, scopeChoice.element, scaleChoice.element);
+  const scaleChoice = rememberedChoice('scale', strings.scale, strings.scales, () => showFiles());
+  const options = el('div', { class: 'options' }, scopeChoice.element, viewChoice.element, scaleChoice.element);
   const facts = el('div', { class: 'facts' });
   const largestText = el('span');
   const empty = el('span');
-  const header = el('header', {}, el('div', { class: 'title' }, what, status, options), facts);
+  const legend = el('div', { class: 'legend' });
+  const pointedName = el('div');
+  const room = el('div', { class: 'room' });
+  const pointedLine = el('div', { class: 'pointed mono' }, pointedName, room);
+  const header = el('header', {},
+    el('div', { class: 'about' },
+      el('div', { class: 'title' }, el('div', { class: 'left' }, what, status), options),
+      facts),
+    pointedLine);
   const list = el('div', { class: 'files', tabindex: '0' });
+
+  // Shows the name of a file in the header and marks its bar; -1 for none.
+  function point(index) {
+    if (index === pointed) return;
+    rows[pointed]?.setAttribute('aria-selected', 'false');
+    rows[pointed]?.removeAttribute('id');
+    pointed = index;
+    pointedName.replaceChildren(...(index < 0 ? [] : [...nameOf(files[index]), el('span', { class: 'size' }, `  ${sizeText(files[index])}`)]));
+    list.removeAttribute('aria-activedescendant');
+    if (index < 0) return;
+    rows[index].setAttribute('aria-selected', 'true');
+    rows[index].id = 'pointed';
+    list.setAttribute('aria-activedescendant', 'pointed');
+  }
+
+  function toTop() {
+    list.scrollTo(0, 0);
+    point(-1);
+  }
+
+  const fit = () => list.style.setProperty('--unit', `${unit(bars, list.clientWidth)}px`);
+  new ResizeObserver(fit).observe(list);
 
   function showFiles() {
     const { files: all, comparison } = shown;
-    const files = comparison && scope === 'changes' ? all.filter((file) => file.status !== 'same') : all;
+    const view = viewChoice.value();
+    const before = files[pointed]?.path;
+    point(-1);
+    files = comparison && scope === 'changes' ? all.filter((file) => file.status !== 'same') : all;
     const max = largest(files);
+    const value = (size) => scales[scaleChoice.value()](size, max);
     scopeChoice.set(scope);
-    scaleChoice.set(scale);
     largestText.textContent = max === null ? '' : strings.largest(max);
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
-    list.replaceChildren(...fileGroups(files, (size) => scales[scale](size, max), getComputedStyle(list).font));
+
+    list.className = `files ${view}`;
+    list.dataset.view = view;
+    const ruler = createRuler(getComputedStyle(list).font);
+    const created = createRows(view, files, { extensions, value, ruler });
+    rows = created.rows;
+    list.replaceChildren(...created.groups);
+
+    pointedLine.hidden = view !== 'bars';
+    if (view !== 'bars') {
+      bars = [];
+      list.removeAttribute('role');
+      list.removeAttribute('aria-label');
+      return;
+    }
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', strings.fileList);
+    bars = files.map((file) => ({ indent: indentOf(file), value: value(parts(file)?.at(-1).to ?? 0) }));
+    fit();
+    room.textContent = '0'.repeat(Math.max(0, ...files.map((file) => ruler.columns(nameText(file)))));
+    if (before !== undefined) point(files.findIndex((file) => file.path === before));
   }
 
-  function show(files, comparison, nextPlace, title, details) {
+  // ---- Pointing at a bar. When keys scroll the list, the bars move under a resting pointer, and the
+  // browser reports that too; until the pointer itself moves, it does not count.
+
+  let byKeys = false;
+  const pointAt = (event) => { if (list.dataset.view === 'bars') point(rows.indexOf(event.target.closest('.file'))); };
+  list.addEventListener('pointerover', (event) => { if (!byKeys) pointAt(event); });
+  list.addEventListener('pointermove', (event) => {
+    if (byKeys) pointAt(event);
+    byKeys = false;
+  });
+  list.addEventListener('pointerdown', (event) => {
+    byKeys = false;
+    pointAt(event);
+  });
+  list.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
+  // A lifted finger also leaves; the name it asked for stays.
+  list.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') point(-1); });
+
+  list.addEventListener('keydown', (event) => {
+    if (list.dataset.view !== 'bars' || !files.length || event.ctrlKey || event.altKey || event.metaKey) return;
+    const page = Math.max(1, Math.floor(list.clientHeight / ROW.bars) - 1);
+    const steps = {
+      ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -files.length, End: files.length,
+    };
+    if (!Object.hasOwn(steps, event.key)) return;
+    event.preventDefault();
+    byKeys = true;
+    const isJump = event.key === 'Home' || event.key === 'End';
+    const first = Math.ceil(list.scrollTop / ROW.bars); // the first arrow points at the top of what is seen
+    const target = pointed < 0 && !isJump ? first : pointed + steps[event.key];
+    const index = Math.min(Math.max(target, 0), files.length - 1);
+    point(index);
+    const top = index * ROW.bars;
+    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + ROW.bars - list.clientHeight));
+  });
+
+  function show(allFiles, comparison, nextPlace, title, details) {
     layout();
     loading = false;
     status.textContent = notice;
-    shown = { files, comparison };
+    shown = { files: allFiles, comparison };
     what.className = comparison ? 'what pair' : 'what';
     what.replaceChildren(...title);
-    facts.replaceChildren(...details, largestText, empty);
+    facts.replaceChildren(...details, largestText, empty, legend);
     options.hidden = false;
     scopeChoice.element.hidden = !comparison;
     showFiles();
-    if (place !== nextPlace) list.scrollTo(0, 0);
+    if (place !== nextPlace) toTop();
     place = nextPlace;
   }
 
   const layout = () => { if (!list.isConnected) element.replaceChildren(header, list); };
 
   return {
+    // The most popular extensions, from the first. Comes before the first list of files.
+    setExtensions(ranked) {
+      extensions = ranked;
+      const item = (color, text) => el('span', {}, el('span', { class: `part ${color}` }), text);
+      legend.replaceChildren(...(ranked.length ? [
+        ...ranked.map((extension, index) => item(EXTENSION_COLORS[index], visible(strings.extension(extension)))),
+        item('muted', strings.otherExtensions),
+      ] : []));
+    },
+
     showVersion(repo, version, files) {
       show(files, false, repo, [visible(version.subject)], [
         el('span', { class: 'mono' }, shortSha(version.sha)),
@@ -178,6 +231,10 @@ export function createView(element) {
       what.replaceChildren();
       facts.replaceChildren();
       options.hidden = true;
+      pointedLine.hidden = true;
+      point(-1);
+      files = [];
+      rows = [];
       list.replaceChildren();
     },
 
