@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HOSTILE } from '../support/mock-server.mjs';
 import {
-  headerHeight, openGarden, openGardenComparison, pickOption, readPixels, rowPlace, setUp, title, together, versions, waitForFiles,
+  headerHeight, openGarden, openGardenComparison, pickOption, pointAtNothing, readPixels, rowPlace, setUp, title, together, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -644,3 +644,182 @@ for (const [kind, withoutClipboard] of Object.entries({
     assert.deepEqual(problems, []);
   });
 }
+
+together('from the list to the field and back', () => {
+  const MUTED = 0x7d7d7d;
+
+  // Lines of pixels in which there is something between the left edge and the bars, and the middle of the first
+  // bar as the browser has laid it out, both in px from the top of the row.
+  async function lineBefore(page, index) {
+    const row = page.locator('.file').nth(index);
+    const { left, top, start, height, middle } = await row.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const bar = element.querySelector('.part')?.getBoundingClientRect();
+      return {
+        left: box.left, top: box.top, height: box.height, start: parseFloat(getComputedStyle(element).paddingLeft),
+        middle: bar ? (bar.top + bar.bottom - 1) / 2 - box.top : null,
+      };
+    });
+    const { width, pixels } = await readPixels(page, { x: left, y: top, width: start, height });
+    const painted = Array.from({ length: height }, (_, y) => [...pixels.subarray(y * width, (y + 1) * width)])
+      .flatMap((line, y) => (line.some((colour) => colour !== 0) ? [{ y, isWhole: line.every((colour) => colour === MUTED) }] : []));
+    return { start, middle, painted };
+  }
+
+  async function checkLine(page, index, start, message) {
+    const line = await lineBefore(page, index);
+    assert.equal(line.start, start, message);
+    assert.deepEqual(line.painted.map(({ isWhole }) => isWhole), [true], `${message}: one line, from the edge to the bar`);
+    assert.ok(Math.abs(line.painted[0].y - line.middle) <= 0.5, `${message}: at ${line.painted[0].y}, the middle is ${line.middle}`);
+  }
+
+  test('a line leads from the left edge to the bar of a picked file, at any depth and height', async (t) => {
+    const { page, indexOf } = await openGarden(shared, t);
+    const starts = { 'README.md': 16, 'docs/spaces in name.txt': 32, 'src/a/b/c/deep.mjs': 80 };
+    const names = Object.keys(starts).filter((path) => indexOf(path) >= 0);
+    assert.ok(names.length >= 2);
+    for (const path of names) {
+      await pointAtNothing(page);
+      assert.deepEqual((await lineBefore(page, indexOf(path))).painted, [], `${path}: not before it is picked`);
+      await clickRow(page, indexOf(path));
+    }
+    await pointAtNothing(page);
+    for (const path of names) await checkLine(page, indexOf(path), starts[path], path);
+    for (const key of ['+', '+', '+', '0', '-', '-']) {
+      await page.keyboard.press(key);
+      for (const path of names) await checkLine(page, indexOf(path), starts[path], `${path} after ${key}`);
+    }
+  });
+
+  test('in a comparison it leads to the first bar, wherever that is', async (t) => {
+    const { page, files, indexOf } = await openGardenComparison(shared, t);
+    const byStatus = ['same', 'changed', 'removed', 'added'].map((status) => files.find((file) => file.status === status && (file.toSize ?? file.fromSize) > 0));
+    for (const { path } of byStatus) await clickRow(page, indexOf(path));
+    for (const order of ['foldery', 'często zmieniane']) {
+      await pickOption(page, order);
+      await pointAtNothing(page);
+      for (const { path, status } of byStatus) {
+        const index = await page.locator('.file').evaluateAll((rows, name) => rows.findIndex((row) => row.ariaLabel.replace(/^[+−~] /, '').startsWith(`${name},`)), path);
+        await checkLine(page, index, 16 * path.split('/').length, `${order}, ${status}`);
+      }
+    }
+  });
+
+  for (const [view, step] of [['bars', 6], ['names', NAMES]]) test(`a file that the field would cover is lifted above it, no further than needed: ${view}`, async (t) => {
+    const { page } = await shared.open(t, { view, prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    const list = page.locator('.files');
+    await list.evaluate((element, top) => { element.scrollTop = top; }, step * 300);
+    const look = (index) => list.evaluate((element, i) => {
+      const box = element.getBoundingClientRect();
+      const row = element.querySelectorAll('.file')[i].getBoundingClientRect();
+      return { scrollTop: element.scrollTop, above: row.top - box.top, below: box.top + element.clientHeight - row.bottom };
+    }, index);
+    const last = 300 + Math.floor(await listHeight(page) / step) - 1;
+    await clickRow(page, last);
+    assert.deepEqual(await picked(page), [last]);
+    const lifted = await look(last);
+    assert.ok(lifted.scrollTop > step * 300, 'the list had to move');
+    assert.ok(Math.abs(lifted.below) < 1, `right above the field: ${lifted.below}`);
+
+    // One that is in sight stays where it is, also when it is put back.
+    await clickRow(page, last - 10);
+    const { scrollTop } = await look(last);
+    assert.ok(scrollTop - lifted.scrollTop <= LINE, 'only for the new line');
+    const before = await look(last - 10);
+    await clickRow(page, last - 10);
+    assert.equal((await look(last - 10)).above, before.above);
+    assert.deepEqual(await picked(page), [last]);
+  });
+
+  test('lines go in the order of the list, whichever it is', async (t) => {
+    const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    const repo = mock.repos.get('landscape');
+    await waitForFiles(page, repo.find(repo.head).subject);
+    for (const index of [70, 3, 55, 20, 41, 8, 66]) await clickRow(page, index);
+    const orders = [];
+    for (const view of ['paski', 'nazwy']) {
+      await pickOption(page, view);
+      for (const order of ['foldery', 'największe', 'często zmieniane']) {
+        await pickOption(page, order);
+        const listed = await page.locator('.file.picked').evaluateAll((rows) => rows.map((row) => row.querySelector('.name')?.textContent ?? row.ariaLabel.replace(/, [^,]*$/, '')));
+        const written = (await lines(page)).map((line) => line.split('  ')[0]);
+        assert.equal(listed.length, 7);
+        assert.deepEqual(written, listed, `${view}, ${order}`);
+        orders.push(written.join());
+      }
+    }
+    assert.equal(new Set(orders).size, 3, 'three different orders, the same in both views');
+    assert.deepEqual(problems, []);
+  });
+
+  // Clicks the middle of a line of the field, which must be in sight.
+  async function clickLine(page, index) {
+    const place = await field(page).evaluate((text, i) => {
+      const { left, top } = text.getBoundingClientRect();
+      const style = getComputedStyle(text);
+      return { x: left + parseFloat(style.paddingLeft) + 30, y: top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) - text.scrollTop + (i + 0.5) * parseFloat(style.lineHeight) };
+    }, index);
+    await page.mouse.click(place.x, place.y);
+  }
+
+  for (const [view, step] of [['bars', 6], ['names', NAMES]]) test(`a click on a line brings its file to the middle and points at it: ${view}`, async (t) => {
+    const { mock, page, problems } = await shared.open(t, { view, prepare: (server) => { server.failRefresh = true; } });
+    const repo = mock.repos.get('landscape');
+    await waitForFiles(page, repo.find(repo.head).subject);
+    const list = page.locator('.files');
+    const indexes = [2, 700, 1500];
+    for (const index of indexes) {
+      await list.evaluate((element, top) => { element.scrollTop = top; }, Math.max(0, index * step - 200));
+      await clickRow(page, index);
+    }
+    assert.deepEqual(await picked(page), indexes);
+    const text = await lines(page);
+    const pointed = () => page.locator('.file').evaluateAll((rows) => rows.findIndex((row) => row.id === 'pointed'));
+    for (const line of [1, 2, 0, 1]) {
+      await clickLine(page, line);
+      assert.equal(await pointed(), indexes[line]);
+      assert.equal(await page.locator('.pointed > :first-child').textContent(), text[line], 'the header tells the same');
+      const { top, height, scrollTop } = await list.evaluate((element) => ({ top: element.getBoundingClientRect().top, height: element.clientHeight, scrollTop: element.scrollTop }));
+      const { y } = await rowPlace(page, indexes[line]);
+      if (line === 0) assert.equal(scrollTop, 0, 'near the beginning there is nothing to scroll');
+      else assert.ok(Math.abs(y - (top + height / 2)) <= 1, `${y} is not the middle of ${top} + ${height}`);
+    }
+    assert.deepEqual(await picked(page), indexes, 'nothing is put back');
+    assert.deepEqual(await lines(page), text);
+    assert.deepEqual(problems, []);
+  });
+
+  test('marking a part of the text does not move the list, nor does a line of a file that is not listed', async (t) => {
+    const { page, files, indexOf, problems } = await openGardenComparison(shared, t);
+    await page.setViewportSize({ width: 1440, height: 300 }); // so that there is something to scroll
+    const same = files.find(({ status }) => status === 'same').path;
+    const list = page.locator('.files');
+    for (const path of [same, 'grows.txt']) {
+      await list.evaluate((element, top) => { element.scrollTop = top; }, Math.max(0, indexOf(path) * 14 - 20));
+      await clickRow(page, indexOf(path));
+    }
+    await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const position = () => list.evaluate((element) => element.scrollTop);
+    const end = await position();
+    assert.ok(end > 0);
+    const { x, y } = await field(page).boundingBox();
+    await page.mouse.move(x + 20, y + 12);
+    await page.mouse.down();
+    await page.mouse.move(x + 90, y + 12, { steps: 4 });
+    await page.mouse.up();
+    assert.notEqual(await field(page).evaluate((text) => text.selectionEnd - text.selectionStart), 0);
+    assert.equal(await position(), end);
+
+    // Only differences: the identical file keeps its line, but has no row.
+    await pickOption(page, 'różnice');
+    const line = (await lines(page)).findIndex((text) => text.includes('identyczny'));
+    assert.ok(line >= 0);
+    await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+    const before = await position();
+    await clickLine(page, line);
+    assert.equal(await position(), before);
+    assert.equal(await page.locator('#pointed').count(), 0);
+    assert.deepEqual(problems, []);
+  });
+});
