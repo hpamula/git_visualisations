@@ -247,8 +247,10 @@ export function createVersionList(onPick, onPoint, onSpan) {
 
     setSelected,
 
-    // The version that a click would change nothing for, null for none.
-    setIdle(sha) {
+    // The version that a click would change nothing for, null for none. With Ctrl a click takes files away, and that
+    // changes nothing for versions that did not change picked files, or for all of them while the files are locked.
+    setIdle(sha, isLocked) {
+      element.classList.toggle('locked', isLocked);
       if (sha === idle && (sha === null || rows.get(sha)?.classList.contains('idle'))) return;
       rows.get(idle)?.classList.remove('idle');
       idle = sha;

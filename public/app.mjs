@@ -2,7 +2,7 @@
 /* global theme */
 import { api, ApiError } from './api.mjs';
 import { createColors } from './colors.mjs';
-import { button, choice, el, slashed, visible } from './dom.mjs';
+import { button, choice, el, isRemoving, slashed, visible } from './dom.mjs';
 import { createView } from './files.mjs';
 import { createHistory } from './history.mjs';
 import { createShortcuts } from './shortcuts.mjs';
@@ -78,6 +78,14 @@ versionList.setDisplay(view.display());
 const setTabbing = (isTabbing) => document.documentElement.toggleAttribute('data-tabbing', isTabbing);
 addEventListener('keydown', (event) => { if (event.key === 'Tab') setTabbing(true); }, true);
 addEventListener('pointerdown', () => setTabbing(false), true);
+
+// ---- With Ctrl, or Command, clicks take files away, and until it goes up colours tell what such a click would change
+
+const setRemoving = (isOn) => document.documentElement.toggleAttribute('data-removing', isOn);
+for (const type of ['keydown', 'keyup', 'pointermove', 'pointerdown']) {
+  addEventListener(type, (event) => setRemoving(isRemoving(event)), true);
+}
+addEventListener('blur', () => setRemoving(false)); // the key may go up in another window
 
 // ---- Keys that work everywhere, except where text is typed
 
@@ -348,7 +356,7 @@ function showIdle() {
   const { picked, isLocked } = filesOfInterest;
   const paths = historyOf(state.repo?.id, sha)?.pathsOf(sha);
   const isIdle = sha !== undefined && !others.length && (isLocked || (paths && paths.isSubsetOf(new Set(picked))));
-  versionList.setIdle(isIdle ? sha : null);
+  versionList.setIdle(isIdle ? sha : null, isLocked);
 }
 
 // Asks again only when there are other commits, or when the last answer was an error. Until the new history comes, or

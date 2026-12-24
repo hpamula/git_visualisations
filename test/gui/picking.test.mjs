@@ -139,6 +139,66 @@ together('picking files', () => {
   });
 });
 
+together('colours while Ctrl is held', () => {
+  // Roles of the colours of all types, versions and names of files.
+  const roles = async (page) => {
+    const each = async (locator) => Promise.all((await locator.all()).map(roleOf));
+    return {
+      types: await each(page.locator('.legend button')),
+      versions: await each(page.locator('.version .subject')),
+      files: await each(page.locator('.file .base')),
+    };
+  };
+
+  for (const key of ['Control', 'Meta']) test(`they tell what would be taken away: ${key}`, async (t) => {
+    const { page, files, problems } = await openGarden(shared, t);
+    await pickView(page, 'names');
+    const index = files.findIndex(({ path }) => path === 'src/new.mjs');
+    await file(page, index).click();
+    await pointAtNothing(page);
+    const before = await roles(page);
+    assert.deepEqual(before.files, files.map((_, i) => (i === index ? 'current' : 'accent')));
+    assert.deepEqual(before.types, ['accent', 'accent', 'current', 'accent', 'current', 'accent'], 'there is no .css and no .json');
+    assert.ok(before.versions.every((role) => role === 'accent'));
+
+    await page.keyboard.down(key);
+    const held = await roles(page);
+    assert.deepEqual(held.files, files.map((_, i) => (i === index ? 'accent' : 'current')));
+    assert.deepEqual(held.types, ['current', 'accent', 'current', 'current', 'current', 'current'], 'only .mjs has a picked file');
+    const touched = await versions(page).evaluateAll((rows) => rows.map((row) => row.classList.contains('touched')));
+    assert.ok(touched.includes(true) && touched.includes(false));
+    assert.deepEqual(held.versions, touched.map((is) => (is ? 'accent' : 'current')));
+    await page.keyboard.up(key);
+    assert.deepEqual(await roles(page), before);
+
+    await lock(page, 'tak').click();
+    await page.keyboard.down(key);
+    const locked = await roles(page);
+    assert.ok([...locked.files, ...locked.types, ...locked.versions].every((role) => role === 'current'));
+    await page.keyboard.up(key);
+    assert.deepEqual(problems, []);
+  });
+
+  test('they are as always when the key goes up in another window', async (t) => {
+    const { page } = await openGarden(shared, t);
+    await page.keyboard.down('Control');
+    assert.equal(await roleOf(type(page, '.txt')), 'current');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.equal(await roleOf(type(page, '.txt')), 'accent');
+  });
+
+  test('a type takes away also files that this version does not have', async (t) => {
+    const { page, mock } = await openGarden(shared, t);
+    const { row } = await versionOf(page, mock, 'Zmień');
+    await row.click();
+    await eventually(() => lines(page), CHANGED); // old.txt was deleted
+    await type(page, '.txt').click(CTRL);
+    assert.deepEqual(await lines(page), ['src/new.mjs']);
+    await page.keyboard.down('Control');
+    assert.deepEqual([await roleOf(type(page, '.txt')), await roleOf(type(page, '.mjs'))], ['current', 'accent']);
+  });
+});
+
 together('the lock of picked files', () => {
   test('nothing changes them until it is off', async (t) => {
     const { page, mock, problems } = await openGarden(shared, t);
@@ -193,7 +253,8 @@ const framed = (page) => page.evaluate(() => {
   const focused = document.activeElement;
   const list = [...document.querySelectorAll('.marked')].find((each) => getComputedStyle(each, '::after').content !== 'none');
   if (list) return list.closest('#panel') ? 'versions' : 'files';
-  return getComputedStyle(focused).outlineStyle === 'none' ? null : focused.ariaLabel || focused.textContent;
+  if (getComputedStyle(focused).outlineStyle === 'none') return null;
+  return focused.id === 'shortcuts' ? 'skróty (lista)' : focused.ariaLabel || focused.textContent;
 });
 
 together('the frame of the focus', () => {
@@ -235,6 +296,19 @@ together('the frame of the focus', () => {
       missing.delete(stop);
     }
     assert.deepEqual([...missing], []);
+  });
+
+  test('in a low window the list of shortcuts is read with keys', async (t) => {
+    const { page } = await openGarden(shared, t);
+    await page.setViewportSize({ width: 1440, height: 420 });
+    const button = page.getByRole('button', { name: 'skróty' });
+    await button.click();
+    for (let i = 0; i < 8 && await framed(page) !== 'skróty (lista)'; i++) await press(page, 'Shift+Tab');
+    assert.equal(await framed(page), 'skróty (lista)');
+    const left = () => page.locator('.shortcuts').evaluate((list) => list.scrollHeight - list.clientHeight - list.scrollTop);
+    assert.ok(await left() > 20);
+    await press(page, 'End');
+    await eventually(async () => await left() < 1, true);
   });
 
   test('arrows in the field of picked files show one after another', async (t) => {

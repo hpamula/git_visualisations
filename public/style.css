@@ -99,7 +99,7 @@ body {
 }
 
 /* Only while moving with Tab, see app.mjs. A list gets the frame as a whole, squares show the place in it. */
-:root[data-tabbing] :is(button, input, textarea):focus {
+:root[data-tabbing] :is(button, input, textarea, .shortcuts):focus {
   outline: 2px solid var(--accent);
 }
 
@@ -168,6 +168,26 @@ button:disabled {
   color: var(--current);
   cursor: default;
   text-decoration: none;
+}
+
+/* For what adds files to the picked ones: a click alone changes nothing when they are all picked already, a click
+   with Ctrl when none of them is, see app.mjs. While they are locked, neither does. */
+.version,
+.file,
+.types button {
+  --click: var(--accent);
+}
+
+.version.idle,
+.file.picked,
+.types button.full,
+.files.locked .file,
+:root[data-removing] :is(.version, .file, .types button) {
+  --click: var(--current);
+}
+
+:root[data-removing] :is(.versions:not(.locked) .touched, .files:not(.locked) .picked, .types button:not(.bare)) {
+  --click: var(--accent);
 }
 
 input[type='text'],
@@ -378,15 +398,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .version .subject {
-  color: var(--accent);
-}
-
-.version.idle {
-  cursor: default;
-}
-
-.version.idle .subject {
-  color: var(--current);
+  color: var(--click);
 }
 
 .subject {
@@ -417,11 +429,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .version .part {
-  background-color: var(--accent);
-}
-
-.version.idle .part {
-  background-color: var(--current);
+  background-color: var(--click);
 }
 
 /* Bars alone, in rows as high as those of files. */
@@ -521,6 +529,7 @@ input[type='range']::-moz-range-thumb {
   max-height: 60vh;
   overflow-y: auto;
   padding: 10px 12px 2px;
+  outline-offset: -2px;
 }
 
 .shortcuts h2 {
@@ -682,6 +691,7 @@ header {
 
 .legend button {
   padding: 0 4px;
+  color: var(--click);
 }
 
 .legend button[aria-pressed='true'] {
@@ -956,12 +966,7 @@ header {
 }
 
 .names .base {
-  color: var(--accent);
-}
-
-.names .picked .base,
-.names.locked .base {
-  color: var(--current);
+  color: var(--click);
 }
 
 .unknown {

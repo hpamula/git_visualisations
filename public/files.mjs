@@ -188,7 +188,7 @@ export function createView(element, { onDisplay, onPoint, onLeave, onFiles, hist
   }
 
   // Files changed by the version that is pointed at have the second square lit, too, and so do those of a type.
-  const isOf = (type, file) => colorOf(file.path, extensions) === type.color;
+  const isOf = (type, { path }) => colorOf(path, extensions) === type.color;
   const isTouched = (file) => Boolean(touched?.has(file.path) || (hinted && isOf(hinted, file)));
   const showTouched = () => showSigns('pointed', isTouched);
 
@@ -258,6 +258,13 @@ export function createView(element, { onDisplay, onPoint, onLeave, onFiles, hist
 
   const filesOf = (type) => files.filter((file) => isOf(type, file));
 
+  // Those that are taken away: also picked files that this version does not have.
+  const pickedOf = (type) => selection.paths().filter((path) => isOf(type, { path }));
+
+  function pickType(type, isAdding) {
+    change(isAdding ? filesOf(type).map(({ path }) => path) : pickedOf(type), isAdding);
+  }
+
   function hint(type) {
     if (type === hinted) return;
     if (type) onPoint();
@@ -268,20 +275,26 @@ export function createView(element, { onDisplay, onPoint, onLeave, onFiles, hist
     tellFiles();
   }
 
+  // A click would change nothing for a type that is full, and a click with Ctrl for one that is bare.
   function showTypes() {
+    const isLocked = selection.isLocked();
     for (const type of types) {
       const own = filesOf(type);
-      type.button.setAttribute('aria-pressed', String(own.length > 0 && own.every(({ path }) => selection.has(path))));
-      type.button.setAttribute('aria-disabled', String(selection.isLocked() || !own.length));
+      const isWhole = own.every(({ path }) => selection.has(path));
+      const isFull = isLocked || isWhole;
+      const isBare = isLocked || !pickedOf(type).length;
+      type.button.classList.toggle('full', isFull);
+      type.button.classList.toggle('bare', isBare);
+      type.button.setAttribute('aria-pressed', String(own.length > 0 && isWhole));
+      type.button.setAttribute('aria-disabled', String(isFull && isBare));
     }
   }
 
   function createType(color, name) {
     const type = { color, name };
     const leave = () => { if (hinted === type) hint(null); }; // the focus may leave one when the pointer is at another
-    const pickAll = (isAdding) => change(filesOf(type).map(({ path }) => path), isAdding);
-    type.button = button('', (event) => pickAll(!isRemoving(event)), {
-      onkeydown: (event) => { if (event.key === 'Enter' && isRemoving(event)) pickAll(false); }, // no click comes then
+    type.button = button('', (event) => pickType(type, !isRemoving(event)), {
+      onkeydown: (event) => { if (event.key === 'Enter' && isRemoving(event)) pickType(type, false); }, // no click comes then
       onpointerenter: () => hint(type),
       onpointerleave: leave,
       onfocus: () => { if (type.button.matches(':focus-visible')) hint(type); },
