@@ -126,6 +126,7 @@ async function loadVersions() {
   const { id } = state.repo;
   try {
     applyVersions(await newest('versions', (signal) => api.versions(id, signal)));
+    loadSizes();
     return true;
   } catch (error) {
     onError(error, (text) => {
@@ -156,24 +157,36 @@ function applyVersions(data) {
 
   versionList.setVersions(state.versions);
   versionList.setSelected(state.selected, { reveal });
-  loadSizes();
   showRefreshStatus();
   writeAddress('replaceState');
   showFiles();
 }
 
-// The bars of versions. They are only an addition: when they cannot be had, nothing is reported.
+// The bars of versions. In a clone without file contents, opening a version brings its files, and then the
+// server knows its size, too.
+let withoutSize = new Set(); // shas, as of the last answer
+let opened = new Set(); // shas of versions whose files all came with sizes since the last question
+
 async function loadSizes() {
   const { id } = state.repo;
+  opened = new Set();
   try {
     const { sizes } = await newest('sizes', (signal) => api.sizes(id, signal));
     versionList.setSizes(sizes);
-    const unknown = sizes.filter(({ size }) => size === null).length;
-    sizesNote.hidden = !unknown;
-    sizesNote.textContent = unknown ? strings.unknownVersions(unknown, sizes.length) : '';
+    withoutSize = new Set(sizes.filter(({ size }) => size === null).map(({ sha }) => sha));
+    sizesNote.hidden = !withoutSize.size;
+    sizesNote.textContent = withoutSize.size ? strings.unknownVersions(withoutSize.size, sizes.length) : '';
+    loadMissingSizes();
   } catch (error) {
-    onError(error, () => {});
+    onError(error, (text) => {
+      sizesNote.hidden = false;
+      sizesNote.textContent = strings.noSizes(text);
+    });
   }
+}
+
+function loadMissingSizes() {
+  if ([...opened].some((sha) => withoutSize.has(sha))) loadSizes();
 }
 
 function select(selected) {
@@ -286,6 +299,10 @@ async function showFiles() {
       shownKey = null;
       retries += 1;
       if (retries <= RETRIES) retryTimer = setTimeout(showFiles, RETRY_INTERVAL);
+    } else {
+      opened.add(newer.sha);
+      if (older) opened.add(older.sha);
+      loadMissingSizes();
     }
   } catch (error) {
     if (error.name !== 'AbortError') shownKey = null;

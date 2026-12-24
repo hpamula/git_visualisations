@@ -42,6 +42,7 @@ export const strings = {
   branch: (name) => `gałąź ${name}`,
   unknownSize: 'wielkość nieznana',
   unknownVersions: (n, all) => `bez znanej wielkości: ${n} z ${all} wersji, w klonie nie ma treści części plików`,
+  noSizes: (error) => `wielkości wersji: ${error}`,
   versionGone: 'wybranej wersji już nie ma',
 
   refresh: 'odśwież',
