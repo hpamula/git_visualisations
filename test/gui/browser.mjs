@@ -17,10 +17,10 @@ export function setUp() {
   after(() => shared.browser.close());
 
   // Opens the interface with its own mock server and closes both at the end of the test.
-  shared.open = async (t, { theme = 'dark', width = 1440, address = '', logIn = true, storage, view, prepare } = {}) => {
+  shared.open = async (t, { theme = 'dark', width = 1440, address = '', logIn = true, touch = false, storage, view, prepare } = {}) => {
     const mock = await startMock();
     prepare?.(mock);
-    const context = await shared.browser.newContext({ colorScheme: theme, viewport: { width, height: 900 } });
+    const context = await shared.browser.newContext({ colorScheme: theme, hasTouch: touch, viewport: { width, height: 900 } });
     t.after(async () => {
       await context.close();
       await mock.close();
@@ -78,6 +78,35 @@ export async function waitForFiles(page, subject) {
 
 export const selectedShas = (page) => page.locator('.version[aria-selected=true]')
   .evaluateAll((rows) => rows.map((row) => row.dataset.sha));
+
+// The small repository, with a refresh that fails: nothing will be drawn again by itself.
+export async function openGarden(shared, t, options) {
+  const opened = await shared.open(t, { address: '#repo=garden', prepare: (server) => { server.failRefresh = true; }, ...options });
+  await waitForFiles(opened.page, 'Hostile');
+  await opened.page.getByText('nie udało się odświeżyć').waitFor();
+  await waitForFiles(opened.page, 'Hostile');
+  const repo = opened.mock.repos.get('garden');
+  const { files } = repo.files(repo.head);
+  return { ...opened, files, indexOf: (path) => files.findIndex((file) => file.path === path) };
+}
+
+// The same, comparing its oldest version with the newest one, with all files.
+export async function openGardenComparison(shared, t, options) {
+  const opened = await openGarden(shared, t, options);
+  const { page, mock } = opened;
+  await versions(page).nth(3).locator('.check').click();
+  await waitForFiles(page, '→');
+  await pickOption(page, 'wszystkie');
+  const repo = mock.repos.get('garden');
+  const { files } = repo.compare(repo.commits[0].sha, repo.head);
+  return { ...opened, files, indexOf: (path) => files.findIndex((file) => file.path === path) };
+}
+
+// Where a row is on the screen; `height` is the distance from one row to the next, 24 px with names.
+export const rowPlace = (page, index, height = 6) => page.locator('.files').evaluate((list, [i, step]) => {
+  const { left, top } = list.getBoundingClientRect();
+  return { x: left, y: top - list.scrollTop + (i + 0.5) * step, right: left + list.clientWidth - 2 };
+}, [index, height]);
 
 export const subjectOf = (mock, id, sha) => mock.repos.get(id).find(sha).subject;
 

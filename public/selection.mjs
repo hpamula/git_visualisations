@@ -33,6 +33,9 @@ export function createSelection(onClear) {
     }
   }
 
+  // The field may come up under a double click on a file; the second half of it must not press a button.
+  element.addEventListener('click', (event) => { if (event.detail > 1) event.stopPropagation(); }, true);
+
   return {
     element,
     has: (path) => paths.has(path),

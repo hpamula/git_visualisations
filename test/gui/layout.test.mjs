@@ -70,8 +70,8 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
   rows.forEach((row, index) => {
     const file = files[index];
     assert.equal(row.path, file.path);
-    assert.equal(row.height, 20, 'equal heights');
-    assert.equal(row.y, rows[0].y + index * 24, 'equal distances, 4 px apart');
+    assert.equal(row.height, 24, 'equal heights, with the 4 px below the bar');
+    assert.equal(row.y, rows[0].y + index * 24, 'no gaps between rows');
     assert.equal(row.rowLeft, 0);
     assert.equal(row.nameLeft, 6 + (file.path.split('/').length - 1) * 16, 'indent');
     assert.deepEqual([row.nameTop, row.nameHeight], [1, 18], 'the name is inside its bar, between the walls');
@@ -83,7 +83,7 @@ function checkRows({ steady, width, rows }, files, expectedParts, scale) {
       const { from, to } = expected[i];
       near(part.left, length(from), `${file.path} start`);
       near(part.width, length(to) - length(from), `${file.path} length`);
-      assert.deepEqual([part.top, part.height], [0, 20], 'a bar is as high as its row');
+      assert.deepEqual([part.top, part.height], [0, 20], 'equal bars, 4 px apart');
       if (part.width > 0 && part.width < 1) thin += 1;
     });
     if (expected) assert.equal(row.parts[0].left, 0, 'bars start at the left edge');
@@ -106,7 +106,7 @@ together('layout', () => {
         const { files } = repo.files(repo.head);
         checkRows(await measure(page), files, inOneVersion, 'log₂');
 
-        const facts = await page.locator('.facts').innerText();
+        const facts = await page.locator('header .facts').innerText();
         assert.match(facts, new RegExp(`${repo.head.slice(0, 8)}[^]*${files.length} plik[^]*największy plik: 20,0 MB`));
         assert.ok(await headerHeight(page) <= (width === 1440 ? 60 : 96), 'two lines, in a narrow window four');
 
@@ -146,7 +146,7 @@ together('layout', () => {
         assert.ok(from.startsWith(older.slice(0, 8)) && to.startsWith(repo.head.slice(0, 8)), 'older → newer');
         for (const status of ['added', 'removed', 'changed']) {
           const count = files.filter((file) => file.status === status).length;
-          assert.match(await page.locator(`.facts .${status}`).innerText(), new RegExp(`^.${count} `));
+          assert.match(await page.locator(`header .facts .${status}`).innerText(), new RegExp(`^.${count} `));
         }
 
         await pickOption(page, 'liniowa');
@@ -155,7 +155,7 @@ together('layout', () => {
         const all = await measure(page);
         checkRows(all, files, inComparison, 'liniowa');
         all.rows.forEach((row) => near(row.pathLeft - row.nameLeft, gap, 'the same gap without a sign'));
-        assert.match(await page.locator('.facts').innerText(), /największy plik: 20,0 MB/);
+        assert.match(await page.locator('header .facts').innerText(), /największy plik: 20,0 MB/);
         await pickOption(page, 'log₂');
         checkRows(await measure(page), files, inComparison, 'log₂');
         assert.deepEqual(problems, []);

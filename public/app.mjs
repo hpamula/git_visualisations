@@ -117,6 +117,7 @@ async function openRepo(repo, selected, method = 'replaceState') {
   sizesNote.hidden = true;
   showRefreshStatus();
   shownKey = null;
+  view.setRepo(repo.id);
   view.showMessage(strings.loading);
   if (await loadVersions()) refresh();
 }

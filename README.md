@@ -30,6 +30,8 @@ The interface is in Polish; all its texts are in `public/strings.mjs`.
   one unit, chosen so that the one reaching furthest ends at the right edge; lengths can be
   compared at any depth.
 - Point at a bar, or move with the arrow keys, to see the full name and the size in the header.
+- Click a file, or press Enter or Space on a bar, to pick it: the names and sizes of all picked
+  files are in one field below the list, ready to copy.
 - The colour is the file's extension. The five most popular ones have their own colours, the
   same in every repository and version; the legend is in the header.
 - In a comparison a bar has a common part and a part that was added or removed. Files without

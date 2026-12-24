@@ -107,7 +107,11 @@ export function createView(element, onDisplay) {
 
   // ---- Picking files with a click; they stay picked in the other view, scale and version.
 
-  const selection = createSelection(() => showSelection());
+  const selection = createSelection(() => {
+    const hadFocus = selection.element.contains(document.activeElement);
+    showSelection();
+    if (hadFocus) list.focus({ preventScroll: true }); // the field is gone
+  });
 
   function showSelection() {
     files.forEach((file, index) => {
@@ -124,9 +128,23 @@ export function createView(element, onDisplay) {
     showSelection();
   }
 
+  let pressed = null; // the last pointerdown
+  const isDragged = (event) => pressed && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 3;
+  const setSpare = (height) => list.style.setProperty('padding-bottom', `${height}px`);
+
   list.addEventListener('click', (event) => {
-    if (!getSelection().isCollapsed) return; // a part of a name was marked with the mouse, to be copied
-    pick(rows.indexOf(event.target.closest('.file')));
+    if (isDragged(event) && !getSelection().isCollapsed) return; // a part of a name was marked, to be copied
+    const { scrollTop } = list;
+    // The button may go up on the next row: a click means the row where it went down.
+    const target = pressed && !isDragged(event) ? pressed.target : event.target;
+    pick(rows.indexOf(target.closest('.file')));
+    // At the end of the list, a smaller field would move the rows down under the pointer. Until the pointer
+    // leaves, its room stays empty instead.
+    setSpare(0);
+    if (list.scrollTop < scrollTop) {
+      setSpare(scrollTop - list.scrollTop);
+      list.scrollTop = scrollTop;
+    }
   });
 
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') selection.dismiss(); });
@@ -189,18 +207,30 @@ export function createView(element, onDisplay) {
     byKeys = false;
   });
   list.addEventListener('pointerdown', (event) => {
+    pressed = event;
     byKeys = false;
     pointAt(event);
   });
   list.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
-  // A lifted finger also leaves; the name it asked for stays.
-  list.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') point(-1); });
+  list.addEventListener('pointerleave', (event) => {
+    setSpare(0);
+    if (event.pointerType !== 'touch') point(-1); // a lifted finger also leaves; the name it asked for stays
+  });
+
+  // Scrolls no further than needed to see the whole row.
+  function reveal(index) {
+    byKeys = true;
+    const top = index * ROW.bars;
+    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + ROW.bars - list.clientHeight));
+  }
 
   list.addEventListener('keydown', (event) => {
     if (list.dataset.view !== 'bars' || !files.length || event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
+      if (event.repeat || pointed < 0) return;
       pick(pointed);
+      reveal(pointed); // the field may have covered it
       return;
     }
     const page = Math.max(1, Math.floor(list.clientHeight / ROW.bars) - 1);
@@ -209,20 +239,16 @@ export function createView(element, onDisplay) {
     };
     if (!Object.hasOwn(steps, event.key)) return;
     event.preventDefault();
-    byKeys = true;
     const isJump = event.key === 'Home' || event.key === 'End';
     const first = Math.ceil(list.scrollTop / ROW.bars); // the first arrow points at the top of what is seen
     const target = pointed < 0 && !isJump ? first : pointed + steps[event.key];
     const index = Math.min(Math.max(target, 0), files.length - 1);
     point(index);
-    const top = index * ROW.bars;
-    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + ROW.bars - list.clientHeight));
+    reveal(index);
   });
 
   function show(allFiles, comparison, repo, title, details) {
     const nextPlace = comparison ? `${repo} compare` : repo;
-    if (repo !== selectedIn) selection.clear();
-    selectedIn = repo;
     layout();
     loading = false;
     status.textContent = notice;
@@ -244,6 +270,12 @@ export function createView(element, onDisplay) {
 
     // The name of the version whose bar is pointed at: { subject, details }; null for none.
     showVersionName: showName,
+
+    // Files stay picked for as long as the repository is the same.
+    setRepo(repo) {
+      if (repo !== selectedIn) selection.clear();
+      selectedIn = repo;
+    },
 
     // The most popular extensions, from the first. Comes before the first list of files.
     setExtensions(ranked) {

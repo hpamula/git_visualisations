@@ -608,19 +608,24 @@ header {
   color: var(--muted);
 }
 
-/* The picked files. They take room from the end of the list, so the bars do not move under the pointer. */
+/* The picked files. They take room from the end of the list, so the bars do not move under the pointer. The
+   buttons are at the bottom, so they do not move either. In a low window the text gives way first, down to
+   one line. */
 .selection {
-  flex: none;
+  display: flex;
+  flex-direction: column-reverse;
+  flex: 0 1000 auto;
+  gap: 4px;
+  min-height: 71px;
   padding: 8px 12px 12px 0;
   border-top: 1px solid var(--muted);
 }
 
 .selection textarea {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
+  min-height: 0;
   padding: 0;
   border: 0;
+  overflow-x: scroll; /* always: one that appears later covers the last line */
   background-color: var(--bg);
   color: var(--fg);
   line-height: 18px;
@@ -628,9 +633,10 @@ header {
 }
 
 .files {
-  flex: 1;
+  flex: 1 1 60px;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable; /* a scrollbar that comes with the field would shorten the bars */
 }
 
 .files ul {
@@ -640,7 +646,8 @@ header {
 
 /* The content is as wide as the view, which the bars are measured by; the padding makes room for
    names longer than that. */
-.names ul {
+.names ul,
+.names .file {
   box-sizing: content-box;
   width: 100%;
   padding-right: max(0px, var(--longest) - 100%);
@@ -653,7 +660,7 @@ header {
 
 .names .file {
   height: 20px;
-  margin-bottom: 4px;
+  padding-bottom: 4px;
 }
 
 /* Bars alone. A row is a bar of 5 px and 1 px below it, and reacts to the pointer along its whole width. */
@@ -680,6 +687,15 @@ header {
   width: 1px;
   margin-right: -1px;
   background-color: var(--fg);
+}
+
+/* A row that is both: a line from the bar to the right edge. */
+#pointed.picked::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  margin-top: 2px;
+  background-color: var(--muted);
 }
 
 /* Around a name, a bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would
@@ -765,6 +781,12 @@ header {
 .directory,
 .base {
   unicode-bidi: isolate;
+}
+
+/* A frame may be too thin to be seen, so the name is marked too. */
+.picked .base {
+  background-color: var(--fg);
+  color: var(--bg);
 }
 
 .directory,
