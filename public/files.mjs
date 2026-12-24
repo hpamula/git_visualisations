@@ -1,4 +1,4 @@
-// The main view: a header, and the list of files in one of two views, in one of two scales.
+// The main view: a header, and the list of files with or without descriptions, in one of three orders and two scales.
 import { choice, el, followPresses, visible } from './dom.mjs';
 import { compareGroups, sideColors } from './compare.mjs';
 import { colorOf, EXTENSION_COLORS } from './extensions.mjs';
