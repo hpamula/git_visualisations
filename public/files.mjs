@@ -102,10 +102,19 @@ export function createView(element) {
 
   let pressed = null; // the last pointerdown
   const isDragged = (event) => pressed && Math.hypot(event.clientX - pressed.clientX, event.clientY - pressed.clientY) > 3;
+  const setSpare = (height) => list.style.setProperty('padding-bottom', `${height}px`);
 
   list.addEventListener('click', (event) => {
     if (isDragged(event) && !getSelection().isCollapsed) return; // a part of a name was marked, to be copied
+    const { scrollTop } = list;
     pick(rows.indexOf(event.target.closest('.file')));
+    // At the end of the list, a smaller field would move the rows down under the pointer. Until the pointer
+    // leaves, its room stays empty instead.
+    setSpare(0);
+    if (list.scrollTop < scrollTop) {
+      setSpare(scrollTop - list.scrollTop);
+      list.scrollTop = scrollTop;
+    }
   });
 
   function toTop() {
@@ -169,8 +178,10 @@ export function createView(element) {
     pointAt(event);
   });
   list.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
-  // A lifted finger also leaves; the name it asked for stays.
-  list.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') point(-1); });
+  list.addEventListener('pointerleave', (event) => {
+    setSpare(0);
+    if (event.pointerType !== 'touch') point(-1); // a lifted finger also leaves; the name it asked for stays
+  });
 
   list.addEventListener('keydown', (event) => {
     if (list.dataset.view !== 'bars' || !files.length || event.ctrlKey || event.altKey || event.metaKey) return;

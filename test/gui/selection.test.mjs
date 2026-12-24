@@ -393,6 +393,23 @@ together('selection', () => {
     }
   });
 
+  test('at the end of the list, putting the last file back does not move the bars', async (t) => {
+    const { page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    const list = page.locator('.files');
+    const index = await page.locator('.file').count() - 20;
+    const end = await list.evaluate((element) => element.scrollHeight);
+    for (const left of [1, 0]) {
+      await list.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+      const { y } = await rowPlace(page, index);
+      await clickRow(page, index);
+      assert.equal((await lines(page))?.length ?? 0, left);
+      assert.equal((await rowPlace(page, index)).y, y, 'the bar is still under the pointer');
+    }
+    await page.mouse.move(100, 500);
+    assert.equal(await list.evaluate((element) => element.scrollHeight), end, 'nothing is left after the last file');
+  });
+
   test('the field does not change the lengths of bars', async (t) => {
     const files = Object.fromEntries(Array.from({ length: 130 }, (_, i) => [`${i}.txt`, 1000 + i])); // just fit without the field
     const { page } = await shared.open(t, {
