@@ -92,7 +92,7 @@ export const strings = {
       ['↑ ↓', 'nowsza, starsza wersja'],
       ['Home End', 'najnowsza, najstarsza wersja'],
       ['Enter', 'pokaż wersję'],
-      ['spacja', 'dodaj do porównania albo usuń'],
+      ['spacja', 'dodaj do porównania albo usuń, a przy porównaniu grup pokaż wersję'],
       ['Ctrl albo Shift + klik', 'to samo myszą'],
     ] },
     { name: 'wszędzie', keys: [
@@ -123,7 +123,10 @@ export const strings = {
     `${isComplete ? '' : 'co najmniej '}${formatSize(bytes)}`).join(' → ')}`,
   // Copies of one file, each with { changed, existed }.
   rate: (copies) => {
-    const percent = ({ changed, existed }) => `${existed ? Number(((changed / existed) * 100).toFixed(1)) : 0}%`;
+    const percent = ({ changed, existed }) => {
+      const rounded = existed ? Number(((changed / existed) * 100).toFixed(1)) : 0;
+      return changed && !rounded ? 'poniżej 0.1%' : `${rounded}%`;
+    };
     const numbers = ({ changed, existed }) => `${changed} z ${existed}`;
     return `zmieniany w ${byGroup(copies, percent)} commitów (${byGroup(copies, numbers)})`;
   },

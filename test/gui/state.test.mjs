@@ -122,6 +122,17 @@ together('marks and texts', () => {
     assert.deepEqual((await few()).marks, []);
     assert.deepEqual(problems, []);
   });
+
+  test('a file that changed once in a thousand commits did change', () => {
+    assert.equal(strings.rate([{ group: 1, changed: 1, existed: 5000 }]), 'zmieniany w poniżej 0.1% commitów (1 z 5000)');
+    assert.equal(strings.rate([{ group: 1, changed: 0, existed: 5000 }]), 'zmieniany w 0% commitów (0 z 5000)');
+    assert.equal(strings.rate([{ group: 1, changed: 1, existed: 2000 }]), 'zmieniany w 0.1% commitów (1 z 2000)');
+  });
+
+  test('the list of shortcuts tells what is different when groups are compared', () => {
+    const { keys } = strings.shortcutGroups.find(({ name }) => name === 'wersje');
+    assert.match(new Map(keys).get('spacja'), /grup/);
+  });
 });
 
 // ---- Pure functions
