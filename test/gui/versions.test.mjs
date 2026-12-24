@@ -363,6 +363,70 @@ together('bars of versions', () => {
     }
   });
 
+  for (const view of ['bars', 'names']) test(`a new scale does not move the list of versions: ${view}`, async (t) => {
+    const { page } = await shared.open(t, { view, prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    const list = page.locator('.versions');
+    await list.evaluate((element) => { element.scrollTop = 1003; });
+    await pickOption(page, 'liniowa');
+    assert.equal(await list.evaluate((element) => element.scrollTop), 1003);
+  });
+
+  test('the chosen version stays in sight when the view changes', async (t) => {
+    const { page } = await shared.open(t, {
+      address: '#repo=meadow',
+      prepare: (server) => {
+        server.failRefresh = true;
+        for (let i = 0; i < 100; i += 1) server.repos.get('meadow').commit(`Change ${i}`, { 'a.txt': 1000 + i });
+      },
+    });
+    await waitForFiles(page, 'Change 99');
+    const isSeen = (index) => versions(page).nth(index).evaluate((row) => {
+      const [box, list] = [row, row.parentElement].map((element) => element.getBoundingClientRect());
+      return box.top >= list.top && box.bottom <= list.bottom;
+    });
+    await versions(page).nth(60).click();
+    for (const name of ['nazwy', 'paski', 'nazwy']) {
+      await pickOption(page, name);
+      assert.ok(await isSeen(60), name);
+    }
+  });
+
+  test('a new view or scale changes only what depends on it', async (t) => {
+    const { page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    await barsAreThere(page);
+    const changesAfter = async (option) => {
+      await page.evaluate(() => {
+        window.changes = new Set();
+        window.observer = new MutationObserver((records) => records.forEach(({ type, attributeName, target }) => (
+          window.changes.add(type === 'attributes' ? `${attributeName} of ${target.classList[0]}` : type))));
+        window.observer.observe(document.querySelector('.versions'), { subtree: true, childList: true, attributes: true });
+      });
+      await pickOption(page, option);
+      return page.evaluate(() => { window.observer.disconnect(); return [...window.changes].sort(); });
+    };
+    assert.deepEqual(await changesAfter('nazwy'), ['data-view of versions']);
+    assert.deepEqual(await changesAfter('liniowa'), ['style of part']);
+    assert.deepEqual(await changesAfter('paski'), ['data-view of versions']);
+  });
+
+  test('a very long history', async (t) => {
+    const { page } = await shared.open(t);
+    await waitForFiles(page, /./);
+    const error = await page.evaluate(async () => {
+      const list = (await import('/versions.mjs')).createVersionList(() => {}, () => {});
+      try {
+        list.setVersions(Array.from({ length: 130_000 }, (_, i) => (
+          { sha: i.toString(16).padStart(40, '0'), subject: '', time: 0, tags: [], branch: null })));
+        return null;
+      } catch (thrown) {
+        return String(thrown);
+      }
+    });
+    assert.equal(error, null);
+  });
+
   test('a version of unknown size has no bar and says so, and a note counts such versions', async (t) => {
     const { mock, page, problems } = await openGarden(shared, t);
     await barsAreThere(page);
