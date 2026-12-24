@@ -54,6 +54,7 @@ export const strings = {
   unknownVersions: (n, all) => `bez znanej wielkości: ${n} z ${all} wersji, w klonie nie ma treści części plików`,
   noSizes: (error) => `wielkości wersji: ${error}`,
   versionGone: 'wybranej wersji już nie ma',
+  about: (repos, text) => `${repos.join(', ')}: ${text}`,
 
   refresh: 'odśwież',
   refreshing: 'odświeżam…',
@@ -130,6 +131,7 @@ export const strings = {
     const numbers = ({ changed, existed }) => `${changed} z ${existed}`;
     return `zmieniany w ${byGroup(copies, percent)} commitów (${byGroup(copies, numbers)})`;
   },
+  noHistory: 'brak historii zmian',
   touchedFiles: (n) => count(n, 'zmieniony plik', 'zmienione pliki', 'zmienionych plików'),
   unknownSizes: (n) => `bez znanej wielkości: ${count(n, 'plik', 'pliki', 'plików')}, brak treści w klonie`,
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,

@@ -63,6 +63,9 @@ export function createHistory({ paths, commits }) {
   }
 
   return {
+    // New commits come before the history that tells about them.
+    knows: (sha) => bySha.has(sha),
+
     // The files that a commit added, changed or removed; for a merge, all that it brought.
     pathsOf(sha) {
       const { added = [], changed = [], removed = [] } = bySha.get(sha) ?? {};
