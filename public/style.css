@@ -523,10 +523,14 @@ header {
 .options {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 24px;
+  gap: 0 16px;
   margin-left: auto;
   white-space: nowrap;
   color: var(--muted);
+}
+
+.options .choice {
+  gap: 8px;
 }
 
 /* Only the subject gives way, the SHA is always whole. */

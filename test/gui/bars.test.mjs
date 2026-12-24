@@ -281,8 +281,8 @@ together('bars', () => {
       await waitForFiles(page, /./);
       assert.deepEqual(await places(), before, `${width} px, afterwards`);
     };
-    // Not the version 4: next to the switches, its subject of 87 characters takes a second line even in the widest window.
-    for (const [index, width] of [[1, 900], [2, 960], [3, 1100], [5, 1440]]) await check(width, versions(page).nth(index));
+    // At 1440 px, a subject of 87 characters still has one line next to the switches.
+    for (const [index, width] of [[1, 900], [2, 960], [3, 1100], [4, 1440]]) await check(width, versions(page).nth(index));
     await versions(page).nth(6).locator('.check').click();
     await waitForFiles(page, '→');
     for (const [index, width] of [900, 1060, 1100, 1440].entries()) await check(width, versions(page).nth(8 + 2 * index).locator('.check'));
