@@ -101,7 +101,7 @@ export const strings = {
   // `isComplete` is false when the size of some file is unknown.
   repoSize: (sizes) => `całe repo: ${sizes.map(({ bytes, isComplete }) =>
     `${isComplete ? '' : 'co najmniej '}${formatSize(bytes)}`).join(' → ')}`,
-  unknownSizes: (n) => `bez znanej wielkości: ${count(n, 'plik', 'pliki', 'plików')}, nie ma ich treści w klonie`,
+  unknownSizes: (n) => `bez znanej wielkości: ${count(n, 'plik', 'pliki', 'plików')}, brak treści w klonie`,
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
   scope: 'zakres',
   scopes: { changes: 'różnice', all: 'wszystkie' },

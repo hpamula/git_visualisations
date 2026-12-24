@@ -169,7 +169,7 @@ export function createView(element, onDisplay) {
     const value = (size) => scales[scaleChoice.value()](size, max);
     scopeChoice.set(scope);
     largestText.textContent = max === null ? '' : strings.largest(max);
-    const unknown = files.filter((file) => !parts(file)).length;
+    const unknown = all.filter((file) => !parts(file)).length; // as the size of the repository, also of those not listed
     unknownText.textContent = unknown ? strings.unknownSizes(unknown) : '';
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
 

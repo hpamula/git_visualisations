@@ -614,4 +614,17 @@ together('the size of the whole repository in the header', () => {
     assert.ok((await facts(page)).includes(`całe repo: ${inWords(35860 - 700)}`));
     assert.ok(!(await facts(page)).some((text) => text.includes('bez znanej wielkości')), 'gone with the last of them');
   });
+
+  test('an unknown file that did not change is counted in a comparison, too', async (t) => {
+    const { page } = await openGarden(shared, t, {
+      prepare: (server) => { server.failRefresh = true; server.repos.get('garden').commit('Hostile, continued', { 'README.md': 1100 }); },
+    });
+    await versions(page).nth(1).locator('.check').click();
+    await waitForFiles(page, '→');
+    for (const scope of ['różnice', 'wszystkie']) {
+      await pickOption(page, scope);
+      assert.ok((await facts(page))[3].startsWith('całe repo: co najmniej'));
+      assert.ok((await facts(page)).includes('bez znanej wielkości: 1 plik, brak treści w klonie'), scope);
+    }
+  });
 });
