@@ -287,20 +287,26 @@ together('bars', () => {
   }
 
   test('nothing moves while files are loading', async (t) => {
-    const { mock, page } = await shared.open(t);
+    const { page } = await shared.open(t);
     await waitForFiles(page, /./);
     await page.locator('.refresh span').filter({ hasText: /^stan z/ }).waitFor();
     const places = () => page.evaluate(() => ['.files', '.options'].map((name) => {
       const { top, right } = document.querySelector(name).getBoundingClientRect();
       return [top, right];
     }));
-    mock.delay('/files/', 500);
+    let isSeen = null; // the files wait until the places have been read
+    await page.route('**/files/**', async (route) => {
+      await isSeen.promise;
+      await route.continue();
+    });
     const check = async (width, target) => {
+      isSeen = Promise.withResolvers();
       await page.setViewportSize({ width, height: 900 });
       const before = await places();
       await target.click();
       await page.getByText('wczytuję…').waitFor();
       assert.deepEqual(await places(), before, `${width} px`);
+      isSeen.resolve();
       await waitForFiles(page, /./);
       assert.deepEqual(await places(), before, `${width} px, afterwards`);
     };
