@@ -3,7 +3,7 @@ import { choice, el, followPresses, visible } from './dom.mjs';
 import { compareGroups, sideColors } from './compare.mjs';
 import { colorOf, EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, factsOf, GUTTER, indentOf, nameOf, nameText, ROW } from './rows.mjs';
-import { barsOf, largest, orders, scales, sizeOf, unit } from './scale.mjs';
+import { barsOf, largest, orders, scales, unit } from './scale.mjs';
 import { placeSquares, withMarks } from './marks.mjs';
 import { createSelection } from './selection.mjs';
 import { formatDate, strings } from './strings.mjs';
@@ -265,7 +265,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
     max = largest(files);
     scopeChoice.set(scope);
     largestText.textContent = max === null ? '' : strings.largest(max);
-    const unknown = all.filter((file) => sizeOf(file) === null).length; // as the size of the repository, also of those not listed
+    // As the size of the repository, also of those not listed.
+    const unknown = all.filter((file) => (file.copies ?? [file]).some(({ size }) => size === null)).length;
     unknownText.textContent = unknown ? strings.unknownSizes(unknown) : '';
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
 

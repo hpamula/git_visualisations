@@ -127,3 +127,25 @@ together('marks and texts', () => {
 // ---- Pure functions
 
 const EMPTY = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'; // what git calls the contents of every empty file
+
+test('empty files say nothing about each other, also when their size is not known', () => {
+  const files = compareGroups([
+    { group: 1, files: [{ path: 'a', id: EMPTY, size: null }] }, { group: 2, files: [{ path: 'b', id: EMPTY, size: null }] },
+  ]);
+  assert.deepEqual(files.map(({ path, twin }) => [path, twin]), [['a', null], ['b', null]]);
+});
+
+test('files whose names only look the same are compared each with its own', () => {
+  const files = (...ids) => ids.map((id) => ({ path: 'caf\ufffd.txt', id, size: 4 }));
+  const look = (one, other) => compareGroups([{ group: 1, files: one }, { group: 2, files: other }])
+    .map(({ path, status, copies }) => [path, status, copies.length]);
+  assert.deepEqual(look(files('x', 'y'), files('x', 'y')), [['caf\ufffd.txt', 'same', 2], ['caf\ufffd.txt', 'same', 2]]);
+  assert.deepEqual(look(files('x', 'y'), files('x')), [['caf\ufffd.txt', 'same', 2], ['caf\ufffd.txt', 'removed', 1]]);
+});
+
+test('a copy of unknown size does not hide the size of the others', () => {
+  const file = (path, ...sizes) => ({ path, status: 'changed', copies: sizes.map((size, side) => ({ side, group: side + 1, size })) });
+  const files = [file('a', 10, 20), file('b', 9000, null), file('c', null, null), file('d', null, 15)];
+  assert.equal(largest(files), 9000);
+  assert.deepEqual(orders.size(files).map(({ path }) => path), ['b', 'a', 'd', 'c']);
+});

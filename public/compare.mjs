@@ -27,8 +27,11 @@ function statusOf(copies) {
   return copies.every(({ id }) => id === copies[0].id) ? 'same' : 'changed';
 }
 
+const EMPTY = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'; // the id of every empty file
+
 /**
- * Files are the same when git gives their contents the same id, which is a hash of them.
+ * Files are the same when git gives their contents the same id, which is a hash of them. Names that differ only in
+ * bytes that are not UTF-8 look the same; such files are told apart by their order, which is that of the bytes.
  * @param {{group: 1 | 2, files: {path, id, size}[]}[]} sides group 1 first
  * @returns {{path, status, copies: {side: number, group, id, size}[], twin: string | null}[]} `status` is
  *   'removed' for files only in group 1, 'added' for those only in group 2, 'same' or 'changed'. `twin` is
@@ -39,12 +42,14 @@ export function compareGroups(sides) {
   const byContents = { 1: new Map(), 2: new Map() };
   sides.forEach(({ group, files }, side) => {
     for (const { path, id, size } of files) {
-      if (!byPath.has(path)) byPath.set(path, []);
-      byPath.get(path).push({ side, group, id, size });
-      if (size !== 0 && !byContents[group].has(id)) byContents[group].set(id, path);
+      let key = path;
+      while (byPath.get(key)?.copies.at(-1).side === side) key += '\0';
+      if (!byPath.has(key)) byPath.set(key, { path, copies: [] });
+      byPath.get(key).copies.push({ side, group, id, size });
+      if (size !== 0 && id !== EMPTY && !byContents[group].has(id)) byContents[group].set(id, path);
     }
   });
-  return sortByPath([...byPath].map(([path, copies]) => {
+  return sortByPath([...byPath.values()].map(({ path, copies }) => {
     const status = statusOf(copies);
     const missingIn = { removed: 2, added: 1 }[status];
     const twin = copies.map(({ id }) => byContents[missingIn]?.get(id)).find(Boolean) ?? null;
