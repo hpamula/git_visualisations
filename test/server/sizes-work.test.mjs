@@ -35,7 +35,7 @@ async function serve(t, { partial = false, count = 6 } = {}) {
   const dir = tempDir(t);
   const source = join(dir, 'source');
   const names = Array.from({ length: count }, (_, i) => `change ${i}`);
-  makeHistory(source, names.map((name, i) => ({ name, parents: i ? [names[i - 1]] : [], files: [[`${i % 3}.txt`, `${name}\n`.repeat(i + 1)]] })));
+  makeHistory(source, names.map((name, i) => ({ name, parents: i ? [names[i - 1]] : [], files: [[`${i % 3}.txt`, `${name}\n`.repeat(1 + (i % 7))]] })));
   const target = clone(source, join(dir, 'clone'), { partial });
   const server = await startServer(t, { repos: [{ name: 'demo', path: target }] });
   const shas = shasOf(await getJson(server, '/versions'));
@@ -86,8 +86,8 @@ test('a long history is read in parts', async (t) => {
   const { sizes } = await getJson(server, '/sizes');
   assert.equal(started('diff-tree'), 3);
   assert.deepEqual(readCommits().sort(), shas.toSorted());
-  // Three files, each as long as the number of the last change made to it.
-  const lengthOf = (i) => `change ${i}\n`.length * (i + 1);
+  // Three files, each with the content of the last change made to it.
+  const lengthOf = (i) => `change ${i}\n`.length * (1 + (i % 7));
   for (const i of [2, 1999, 2000, 2001, 4000, 4499]) {
     assert.equal(sizes.find(({ sha }) => sha === shas[4499 - i]).size, lengthOf(i) + lengthOf(i - 1) + lengthOf(i - 2), `version ${i}`);
   }

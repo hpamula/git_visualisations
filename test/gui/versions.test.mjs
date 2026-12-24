@@ -568,17 +568,17 @@ together('bars of versions', () => {
   test('also when it was opened before the sizes came, and they are asked for only when something may be new', async (t) => {
     const { mock, page } = await shared.open(t, { address: '#repo=meadow', prepare: (server) => { server.failRefresh = true; } });
     await page.getByText('to repo nie ma jeszcze żadnej wersji').waitFor();
-    mock.requests.length = 0;
-    let release;
-    const held = new Promise((resolve) => { release = resolve; });
+    const [answered, held] = [Promise.withResolvers(), Promise.withResolvers()];
     await page.route('**/garden/sizes', async (route) => { // an answer that is on its way while files are fetched
       const response = await route.fetch();
-      await held;
+      answered.resolve();
+      await held.promise;
       await route.fulfill({ response });
     }, { times: 1 });
     await page.locator('.repos').getByText('garden').click();
     await waitForFiles(page, 'Hostile');
-    const asked = () => mock.requests.filter((request) => request.endsWith('/sizes')).length;
+    await answered.promise;
+    const asked = () => mock.requests.filter((request) => request.endsWith('/garden/sizes')).length;
     assert.equal(asked(), 1);
     const garden = mock.repos.get('garden');
     garden.find(garden.head).unknown = [];
@@ -587,7 +587,7 @@ together('bars of versions', () => {
     await versions(page).nth(0).click();
     await waitForFiles(page, 'Hostile');
     assert.equal(asked(), 1);
-    release();
+    held.resolve();
     await versions(page).nth(0).locator('.part').waitFor({ state: 'attached' });
     assert.equal(asked(), 2);
     await versions(page).nth(3).click();
