@@ -79,15 +79,15 @@ export const strings = {
       ['Enter, spacja', 'zaznacz albo odznacz plik'],
     ] },
     { name: 'wersje', keys: [
-      ['↑ ↓', 'poprzednia, następna wersja'],
-      ['Home End', 'pierwsza, ostatnia wersja'],
+      ['↑ ↓', 'nowsza, starsza wersja'],
+      ['Home End', 'najnowsza, najstarsza wersja'],
       ['Enter', 'pokaż wersję'],
       ['spacja', 'dodaj do porównania albo usuń'],
-      ['Ctrl + klik', 'to samo myszą'],
+      ['Ctrl albo Shift + klik', 'to samo myszą'],
     ] },
     { name: 'wszędzie', keys: [
       ['Esc', 'wyczyść zaznaczenie plików'],
-      ['Tab', 'przejdź dalej, np. z wersji do plików'],
+      ['Tab', 'przejdź do następnego przycisku albo listy'],
     ] },
   ],
 
