@@ -149,3 +149,19 @@ test('a copy of unknown size does not hide the size of the others', () => {
   assert.equal(largest(files), 9000);
   assert.deepEqual(orders.size(files).map(({ path }) => path), ['b', 'a', 'd', 'c']);
 });
+
+test('looking at many versions does not fill the memory', () => {
+  const names = Array.from({ length: 3000 }, (_, index) => `file-${index}`);
+  const commits = Array.from({ length: 300 }, (_, index) => ({
+    sha: `sha-${index}`, parents: index ? [`sha-${index - 1}`] : [], added: index ? [] : names.map((_name, at) => at), changed: index ? [index] : [], removed: [],
+  }));
+  const history = createHistory({ paths: names, commits: commits.toReversed() });
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc');
+  const used = () => { collect(); return process.memoryUsage().heapUsed / 1024 ** 2; };
+  history.counts('sha-299', 'file-1');
+  const before = used();
+  for (const { sha } of commits) history.counts(sha, 'file-1');
+  assert.ok(used() - before < 10, `${used() - before} MB`);
+  assert.deepEqual(history.counts('sha-299', 'file-1'), { changed: 1, existed: 300 });
+});
