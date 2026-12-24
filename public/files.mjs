@@ -144,7 +144,10 @@ export function createView(element, onDisplay) {
     }
   });
 
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') selection.dismiss(); });
+  // The same as the button in the field, so only when that is on the screen.
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && selection.element.checkVisibility()) selection.dismiss();
+  });
 
   function toTop() {
     list.scrollTo(0, 0);

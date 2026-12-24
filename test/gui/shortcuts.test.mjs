@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, openGardenComparison, pickOption, rowPlace, selectedShas, setUp, together, versions, waitForFiles, WIDTHS,
+  openGarden, openGardenComparison, pickOption, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
+  WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -92,6 +93,26 @@ together('Escape', () => {
     assert.deepEqual(await look(), before);
     await page.keyboard.press('ArrowDown');
     assert.notEqual((await look()).pointed, before.pointed, 'the keyboard goes on from the same file');
+    assert.deepEqual(problems, []);
+  });
+
+  test('it does nothing when the field with names is not on the screen', async (t) => {
+    const { mock, page, problems } = await openGarden(shared, t);
+    const { x, y } = await rowPlace(page, 1);
+    await page.mouse.click(x + 300, y);
+    mock.fail('/files/', 500, 'internal');
+    await versions(page).nth(2).click();
+    await title(page).getByText('błąd serwera').waitFor();
+    await page.keyboard.press('Escape');
+    mock.fail('/files/');
+    mock.logOut();
+    await versions(page).nth(1).click();
+    await page.locator('main input').fill('something');
+    await page.keyboard.press('Escape');
+    await page.locator('main input').fill(mock.password);
+    await page.locator('main input').press('Enter');
+    await waitForFiles(page, /./);
+    assert.equal(await page.locator('.selection').isVisible(), true, 'the file is still picked');
     assert.deepEqual(problems, []);
   });
 });
