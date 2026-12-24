@@ -54,6 +54,12 @@ export function createSelection(onClear, onLine) {
       paths.add(path);
       added = path;
     },
+    // `path` is the one that was reached last.
+    replace(list, path) {
+      paths.clear();
+      for (const each of list) paths.add(each);
+      added = path;
+    },
     clear: () => paths.clear(),
     dismiss,
 

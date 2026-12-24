@@ -90,10 +90,12 @@ export const strings = {
       ['PgUp PgDn', 'o ekran w górę, w dół'],
       ['Home End', 'pierwszy, ostatni plik'],
       ['Enter, spacja', 'zaznacz albo odznacz plik'],
+      ['Shift + ↑ ↓', 'zaznacz kolejne pliki'],
     ] },
     { name: 'wersje', keys: [
       ['↑ ↓', 'nowsza, starsza wersja'],
       ['Home End', 'najnowsza, najstarsza wersja'],
+      ['Shift + ↑ ↓', 'porównaj pierwszą z ostatnią'],
       ['Enter', 'pokaż wersję'],
       ['spacja', 'dodaj do porównania albo usuń, a przy porównaniu grup pokaż wersję'],
       ['Ctrl albo Shift + klik', 'to samo myszą'],

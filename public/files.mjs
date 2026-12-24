@@ -176,19 +176,25 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   const tellFiles = () => onFiles({ picked: selection.paths(), pointed: pointed < 0 ? [] : [files[pointed].path] });
 
   // Files changed by the version that is pointed at have the second square lit, too.
+  const isTouched = ({ path }) => touched !== null && touched.has(path);
   function showTouched() {
-    const places = [];
-    files.forEach((file, index) => {
-      const isTouched = touched !== null && touched.has(file.path);
-      rows[index].classList.toggle('related', isTouched);
-      if (isTouched) places.push(index / files.length);
-    });
-    marked.show({ pointed: places });
+    files.forEach((file, index) => rows[index].classList.toggle('related', isTouched(file)));
+    showMarks();
+  }
+
+  function showMarks() {
+    const placesOf = (standsOut) => files.flatMap((file, index) => (standsOut(file) ? [index / files.length] : []));
+    marked.show({ picked: placesOf(({ path }) => selection.has(path)), pointed: placesOf(isTouched) });
   }
 
   // ---- Picking files with a click; they stay picked in the other view, scale and version.
 
+  let last = null; // path of the file that was clicked or reached with keys last
+  let range = null; // the files picked with Shift and arrows, see stretch()
+
   const selection = createSelection(() => {
+    last = null;
+    range = null;
     const hadFocus = selection.element.contains(document.activeElement);
     showSelection();
     if (hadFocus) list.focus({ preventScroll: true }); // the field is gone
@@ -201,6 +207,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
       rows[index].setAttribute('aria-selected', String(isPicked));
     });
     selection.show(inOrder(shown.files));
+    showMarks();
     tellFiles();
   }
 
@@ -209,12 +216,36 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     if (index < 0) return;
     list.scrollTop = (index + 0.5) * step() - list.clientHeight / 2;
     point(index);
+    last = files[index].path;
+    range = null;
   }
 
   function pick(index) {
     if (index < 0) return;
-    selection.toggle(files[index].path);
+    last = files[index].path;
+    range = null;
+    selection.toggle(last);
     showSelection();
+  }
+
+  // Shift and arrows pick all files from the one where it began to the one that is reached. Those that are left again
+  // on the way back are as they were before.
+  function stretch(steps, isJump) {
+    if (!range) {
+      // A pointer that rests on another file does not count, as long as there is a better place to begin.
+      const known = byKeys && pointed >= 0 ? pointed : files.findIndex(({ path }) => path === last);
+      const from = known >= 0 ? known : pointed;
+      range = { from: from < 0 ? firstInSight() : from, before: selection.paths() };
+      range.to = from < 0 && !isJump ? range.from - steps : range.from;
+    }
+    range.to = Math.min(Math.max(range.to + steps, 0), files.length - 1);
+    const { from, to, before } = range;
+    const paths = files.slice(Math.min(from, to), Math.max(from, to) + 1).map(({ path }) => path);
+    last = files[to].path;
+    selection.replace([...before, ...paths], last);
+    showSelection();
+    pointAt(to);
+    reveal(to);
   }
 
   const { isDragged, targetOf } = followPresses(list);
@@ -264,6 +295,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     const view = viewChoice.value();
     const before = files[pointed]?.path;
     point(-1);
+    range = null; // other files may stand between its ends now
     files = inOrder(scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
     max = largest(files);
     scopeChoice.set(scope);
@@ -350,9 +382,15 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     if (!Object.hasOwn(steps, event.key)) return;
     event.preventDefault();
     const isJump = event.key === 'Home' || event.key === 'End';
+    if (event.shiftKey) {
+      stretch(steps[event.key], isJump);
+      return;
+    }
     const target = pointed < 0 && !isJump ? firstInSight() : // the first arrow points at the top of what is seen
       pointed + steps[event.key];
     const index = Math.min(Math.max(target, 0), files.length - 1);
+    last = files[index].path;
+    range = null;
     pointAt(index);
     reveal(index);
   });
@@ -498,6 +536,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
       if (name === selectedIn) return;
       selectedIn = name;
       selection.clear();
+      last = null;
+      range = null;
       tellFiles();
     },
 

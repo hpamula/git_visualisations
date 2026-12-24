@@ -39,6 +39,8 @@ const versionList = createVersionList(
     view.showVersionName(version);
     view.mark(paths);
   },
+  // One step back for the whole way, not for each arrow.
+  (shas, isNew) => select(shas, isNew ? 'pushState' : 'replaceState'),
 );
 const themes = choice(strings.theme, theme.names.map((name) => [name, strings.themes[name]]), theme.choose);
 const colors = createColors();
@@ -291,14 +293,14 @@ function showVersions(options) {
   loadSizes();
 }
 
-function select(shas) {
+function select(shas, method = 'pushState') {
   const { latest } = known.get(state.repo.id);
   const chosen = isComparingGroups() ? shas.slice(-1) : shas;
   state.selected = chosen.map((sha) => (sha === latest ? LATEST : sha));
   if (state.groups.has(state.repo.id) && chosen.length === 1) [state.groups.get(state.repo.id).sha] = state.selected;
   state.gone.clear();
   versionList.setSelected(chosen);
-  writeAddress('pushState');
+  writeAddress(method);
   showFiles();
 }
 

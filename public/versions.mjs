@@ -39,8 +39,9 @@ function versionRow(version) {
 }
 
 // Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { sha, subject, details, names }
-// of the version that is pointed at, null for none.
-export function createVersionList(onPick, onPoint) {
+// of the version that is pointed at, null for none. `onSpan` gets the shas of the two ends of what Shift and arrows
+// went over, or of the only one, and whether it has just begun.
+export function createVersionList(onPick, onPoint, onSpan) {
   const element = el('div', {
     class: 'versions', 'data-view': 'bars', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': strings.versions,
   });
@@ -48,6 +49,7 @@ export function createVersionList(onPick, onPoint) {
   let rows = new Map();
   let related = { picked: new Set(), pointed: new Set() }; // shas, see mark()
   let current = null; // the one row reachable with Tab
+  let spanFrom = null; // sha where Shift and arrows began
 
   // ---- The size of the whole repository in each version, as a bar; the largest one fills the width.
 
@@ -175,6 +177,7 @@ export function createVersionList(onPick, onPoint) {
     if (!row?.isConnected) return;
     setCurrent(row);
     row.focus({ preventScroll: true });
+    spanFrom = null;
     const join = target.closest('.check') || event.ctrlKey || event.metaKey || event.shiftKey;
     onPick(row.dataset.sha, Boolean(join));
   });
@@ -190,13 +193,18 @@ export function createVersionList(onPick, onPoint) {
       End: element.lastElementChild,
     };
     if (event.key in targets) {
-      if (targets[event.key]) {
-        setCurrent(targets[event.key]);
+      const target = targets[event.key];
+      const isNew = !event.shiftKey || !rows.has(spanFrom);
+      if (isNew) spanFrom = event.shiftKey ? row.dataset.sha : null;
+      if (target) {
+        setCurrent(target);
         current.focus();
+        if (event.shiftKey) onSpan([...new Set([spanFrom, target.dataset.sha])], isNew);
       }
-    } else if (event.key === 'Enter') onPick(row.dataset.sha, false);
-    else if (event.key === ' ') onPick(row.dataset.sha, true);
-    else return;
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      spanFrom = null;
+      onPick(row.dataset.sha, event.key === ' ');
+    } else return;
     event.preventDefault();
   });
 
