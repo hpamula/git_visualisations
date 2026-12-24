@@ -280,15 +280,16 @@ function applyVersions(data) {
 
 // Which commits changed which files. Asked for again only when there are other commits.
 const histories = new Map(); // repo id -> { key, history }, the history is null until it comes
-let filesOfInterest = [];
+let filesOfInterest = { picked: [], pointed: [] }; // paths
 
 function historyOf(id) {
   return histories.get(id)?.history ?? null;
 }
 
 function markVersions() {
-  const history = state.repo && filesOfInterest.length ? historyOf(state.repo.id) : null;
-  versionList.mark(history && history.commitsOf(filesOfInterest));
+  const history = state.repo ? historyOf(state.repo.id) : null;
+  const commitsOf = (paths) => history?.commitsOf(paths) ?? new Set();
+  versionList.mark({ picked: commitsOf(filesOfInterest.picked), pointed: commitsOf(filesOfInterest.pointed) });
 }
 
 async function loadHistory(id) {

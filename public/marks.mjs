@@ -4,7 +4,7 @@ import { el } from './dom.mjs';
 const SQUARE = { most: 7, least: 4, dot: 3 }; // px
 
 // The first square is lit when the row is picked and otherwise only a dot, the second one when it is pointed
-// at. They stand in the middle of `height` px, which begin `top` px below the start of the row. Everything
+// at or has to do with what is pointed at in the other list. They stand in the middle of `height` px, which begin `top` px below the start of the row. Everything
 // is in whole pixels, so that they are sharp.
 export function placeSquares(list, height, top = 0) {
   const place = (name, width, most) => {
@@ -19,21 +19,25 @@ export function placeSquares(list, height, top = 0) {
   place('dot', SQUARE.dot, SQUARE.dot);
 }
 
-// The strip has a mark for every row that stands out, also far out of sight.
+// The strip has a mark for every row that stands out, also far out of sight: in its left half for what has
+// to do with picked rows of the other list, in the right half with the one that is pointed at.
 export function withMarks(list) {
   const strip = el('div', { class: 'marks' });
   return {
     element: el('div', { class: 'marked' }, list, strip),
 
-    // `places` are fractions of the length of the list.
+    // Places are fractions of the length of the list.
     show(places) {
       const isLonger = list.scrollHeight > list.clientHeight;
-      const lines = new Set(isLonger ? places.map((place) => Math.round(place * (strip.clientHeight - 2))) : []);
-      strip.replaceChildren(...[...lines].map((top) => {
-        const mark = el('span');
-        mark.style.setProperty('top', `${top}px`);
-        return mark;
-      }));
+      const marksOf = (kind) => {
+        const lines = new Set((places[kind] ?? []).map((place) => Math.round(place * (strip.clientHeight - 2))));
+        return [...lines].map((top) => {
+          const mark = el('span', { class: `of-${kind}` });
+          mark.style.setProperty('top', `${top}px`);
+          return mark;
+        });
+      };
+      strip.replaceChildren(...(isLonger ? ['picked', 'pointed'].flatMap(marksOf) : []));
     },
   };
 }

@@ -288,7 +288,8 @@ input[type='range']::-moz-range-thumb {
 }
 
 /* Two squares before every row of both lists, see placeSquares(). The first one shows what is picked, the second one what
-   is pointed at, also with keys, so a row needs no other sign of the focus. */
+   is pointed at, also with keys, so a row needs no other sign of the focus. The second one is lit also for everything in
+   the other list that has to do with it. */
 .file::before,
 .file::after,
 .check::before,
@@ -320,8 +321,8 @@ input[type='range']::-moz-range-thumb {
   left: calc(var(--edge) + 11px);
 }
 
-.file:not(#pointed)::after,
-.version:not(.aimed) .check::after {
+.file:not(#pointed, .related)::after,
+.version:not(.aimed, .related) .check::after {
   display: none;
 }
 
@@ -397,8 +398,8 @@ input[type='range']::-moz-range-thumb {
   margin-top: 0;
 }
 
-.version.touched .part,
-.version.aimed .part {
+/* It changed a picked file. */
+.version.touched .part {
   background-color: var(--fg);
 }
 
@@ -726,9 +727,13 @@ header {
 
 .marks span {
   position: absolute;
-  width: 100%;
+  width: 4px;
   height: 2px;
   background-color: var(--fg);
+}
+
+.marks .of-pointed {
+  right: 0;
 }
 
 .files {
@@ -862,13 +867,6 @@ header {
 .part.muted,
 .part.muted::after {
   background-color: var(--muted);
-}
-
-#pointed .part,
-#pointed .part::after,
-.touched .part,
-.file.touched .part::after {
-  background-color: var(--fg);
 }
 
 /* The background keeps the end of a short bar from crossing the letters; the upper and the lower wall

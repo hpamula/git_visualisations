@@ -46,7 +46,7 @@ export function createVersionList(onPick, onPoint) {
   });
   const marked = withMarks(element);
   let rows = new Map();
-  let touching = null; // shas that stand out
+  let related = { picked: new Set(), pointed: new Set() }; // shas, see mark()
   let current = null; // the one row reachable with Tab
 
   // ---- The size of the whole repository in each version, as a bar; the largest one fills the width.
@@ -102,13 +102,14 @@ export function createVersionList(onPick, onPoint) {
   element.addEventListener('focusin', (event) => point(event.target.closest('.version')));
   element.addEventListener('focusout', () => point(null));
 
-  // Bars of commits that changed the files of interest turn white.
-  function showTouching() {
-    const places = [];
+  function showRelated() {
+    const places = { picked: [], pointed: [] };
     [...rows].forEach(([sha, row], index) => {
-      const isTouching = touching !== null && touching.has(sha);
-      row.classList.toggle('touched', isTouching);
-      if (isTouching) places.push(index / rows.size);
+      for (const kind of ['picked', 'pointed']) {
+        const isRelated = related[kind].has(sha);
+        row.classList.toggle(kind === 'picked' ? 'touched' : 'related', isRelated);
+        if (isRelated) places[kind].push(index / rows.size);
+      }
     });
     marked.show(places);
   }
@@ -143,7 +144,7 @@ export function createVersionList(onPick, onPoint) {
     }
 
     showLengths();
-    showTouching();
+    showRelated();
 
     setCurrent(rows.get(current?.dataset.sha) ?? element.firstElementChild);
     if (focused && !element.contains(document.activeElement)) current?.focus({ preventScroll: true });
@@ -196,10 +197,11 @@ export function createVersionList(onPick, onPoint) {
     element: marked.element,
     setVersions,
 
-    // Lets these versions stand out; null for none.
+    // Commits that changed picked files have a white bar, those that changed the file that is pointed at have
+    // the second square lit. The two do not depend on each other. Both are sets of shas.
     mark(shas) {
-      touching = shas;
-      showTouching();
+      related = shas;
+      showRelated();
     },
 
     setSelected,
