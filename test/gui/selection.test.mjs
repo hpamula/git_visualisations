@@ -83,6 +83,32 @@ together('selection', () => {
     await check(page, [indexOf('README.md')], ['README.md  1000 B']);
   });
 
+  // Rows of bars are so low that a hand which is not quite still lets the button go on the next one.
+  for (const [view, step] of [['bars', 6], ['names', NAMES]]) test(`a click that slips to the next row picks the file it began on: ${view}`, async (t) => {
+    const { page, indexOf, files, problems } = await openGarden(shared, t, { view });
+    const index = indexOf('grows.txt');
+    const press = async (from, to, row = index) => {
+      const { x, y } = await rowPlace(page, row, step);
+      await page.mouse.move(x + 100, y + from);
+      await page.mouse.down();
+      await page.mouse.move(x + 101, y + to);
+      await page.mouse.up();
+    };
+    const [first, last] = [-step / 2, step / 2 - 1]; // lines of the row
+    await press(last, last + 1);
+    await check(page, [index], ['grows.txt  4.0 KB']);
+    await press(first, first - 2);
+    await check(page, [], null);
+    await press(last, last + 2);
+    await check(page, [index], ['grows.txt  4.0 KB']);
+    assert.deepEqual([files[index - 1].path, files[index + 1].path], ['empty.txt', 'not-downloaded.bin'], 'neither of the neighbours');
+
+    // Farther than that it is no longer a click.
+    await press(first, last + 2 * step, index + 5);
+    await check(page, [index], ['grows.txt  4.0 KB']);
+    assert.deepEqual(problems, []);
+  });
+
   test('quick clicks and clicks with Shift are not lost', async (t) => {
     const { page, indexOf } = await openGarden(shared, t);
     const { x, y } = await rowPlace(page, indexOf('README.md'));

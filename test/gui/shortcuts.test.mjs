@@ -1,0 +1,177 @@
+// The Escape key, and the panel that lists all shortcuts.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  openGarden, openGardenComparison, pickOption, rowPlace, selectedShas, setUp, together, versions, waitForFiles, WIDTHS,
+} from './browser.mjs';
+
+const shared = setUp();
+
+const field = (page) => page.locator('.selection textarea');
+const isPicked = async (page) => [await page.locator('.selection').isVisible(), await page.locator('.file.picked').count()];
+const button = (page, name) => page.locator('.settings').getByText(name, { exact: true });
+
+async function pick(page, ...indexes) {
+  for (const index of indexes) {
+    const { x, y } = await rowPlace(page, index);
+    await page.mouse.click(x + 300, y);
+  }
+}
+
+together('Escape', () => {
+  test('puts all files back, wherever the keyboard is', async (t) => {
+    const { page, files, problems } = await openGarden(shared, t);
+    const height = () => page.locator('.files').evaluate((list) => list.clientHeight);
+    const whole = await height();
+    await page.getByText('kolory', { exact: true }).click();
+    const places = {
+      'nowhere in particular': () => page.evaluate(() => document.activeElement.blur()),
+      'the list of files': () => page.locator('.files').focus(),
+      'the list of versions': () => versions(page).first().focus(),
+      'the field with names': () => field(page).focus(),
+      'the button that does the same': () => page.locator('.selection').getByText('wyczyść').focus(),
+      'a switch': () => page.locator('.options').getByText('log₂').focus(),
+      'the field of a colour': () => page.locator('.color input').first().focus(),
+    };
+    for (const [name, focus] of Object.entries(places)) {
+      await pick(page, 1, 3, 4);
+      assert.deepEqual(await isPicked(page), [true, 3], name);
+      assert.ok(await height() < whole);
+      await focus();
+      await page.keyboard.press('Escape');
+      assert.deepEqual(await isPicked(page), [false, 0], name);
+      assert.equal(await height(), whole, 'the list has its room back');
+      const isInField = name.startsWith('the field with') || name.startsWith('the button');
+      if (isInField) assert.ok(await page.locator('.files').evaluate((list) => list === document.activeElement), 'the keyboard goes back to the list');
+    }
+    await pick(page, 2);
+    assert.equal(await field(page).inputValue(), `${files[2].path}  0 B`, 'nothing is left of the old ones');
+    assert.deepEqual(problems, []);
+  });
+
+  test('also in the view with names and in a comparison, for files that are not on the screen', async (t) => {
+    const { page, files, problems } = await openGardenComparison(shared, t);
+    await pick(page, files.findIndex(({ path }) => path === 'README.md'), files.findIndex(({ path }) => path === 'grows.txt'));
+    await pickOption(page, 'różnice');
+    await pickOption(page, 'nazwy');
+    assert.deepEqual(await isPicked(page), [true, 1]);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await isPicked(page), [false, 0]);
+    await pickOption(page, 'wszystkie');
+    await pickOption(page, 'paski');
+    assert.deepEqual(await isPicked(page), [false, 0]);
+    assert.deepEqual(problems, []);
+  });
+
+  test('without picked files it changes nothing, and with them only that', async (t) => {
+    const { page, problems } = await openGarden(shared, t);
+    await versions(page).nth(1).click();
+    await waitForFiles(page, 'Try');
+    await versions(page).nth(3).locator('.check').click();
+    await waitForFiles(page, '→');
+    await button(page, 'skróty').click();
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    const look = async () => ({
+      address: await page.evaluate(() => location.href),
+      versions: await selectedShas(page),
+      pointed: await page.locator('.pointed > :first-child').textContent(),
+      shortcuts: await page.locator('.shortcuts').isVisible(),
+      focus: await page.evaluate(() => document.activeElement.className),
+      rows: await page.locator('.file').count(),
+    });
+    const before = await look();
+    assert.ok(before.pointed && before.shortcuts && before.versions.length === 2);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await look(), before);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await isPicked(page), [true, 1]);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await isPicked(page), [false, 0]);
+    assert.deepEqual(await look(), before);
+    await page.keyboard.press('ArrowDown');
+    assert.notEqual((await look()).pointed, before.pointed, 'the keyboard goes on from the same file');
+    assert.deepEqual(problems, []);
+  });
+});
+
+together('shortcuts', () => {
+  test('the panel opens and closes with its button and pushes the list, as the one with colours', async (t) => {
+    const { page, problems } = await openGarden(shared, t);
+    const panel = page.locator('.shortcuts');
+    const place = () => page.locator('.versions').evaluate((list) => list.getBoundingClientRect().top);
+    const top = await place();
+    assert.equal(await panel.isVisible(), false);
+    assert.equal(await button(page, 'skróty').getAttribute('aria-expanded'), 'false');
+    assert.equal(await button(page, 'skróty').getAttribute('aria-controls'), await panel.getAttribute('id'));
+    await button(page, 'skróty').click();
+    assert.equal(await panel.isVisible(), true);
+    assert.equal(await button(page, 'skróty').getAttribute('aria-expanded'), 'true');
+    assert.equal(await button(page, 'skróty').evaluate((element) => getComputedStyle(element).color), 'rgb(77, 163, 255)');
+    const [list, box, settings] = await page.evaluate(() => ['.versions', '.shortcuts', '.settings']
+      .map((name) => document.querySelector(name).getBoundingClientRect().toJSON()));
+    assert.ok(list.bottom <= box.top && box.bottom <= settings.top, 'nothing is covered');
+    assert.equal(list.top, top);
+    assert.equal(await panel.evaluate((element) => getComputedStyle(element).position), 'static');
+    await button(page, 'skróty').press('Enter');
+    assert.equal(await panel.isVisible(), false);
+    assert.equal(await button(page, 'skróty').getAttribute('aria-expanded'), 'false');
+    assert.equal(await place(), top);
+    assert.deepEqual(problems, []);
+  });
+
+  test('shortcuts and colours are never open together', async (t) => {
+    const { page, problems } = await openGarden(shared, t);
+    const open = async () => [await page.locator('.shortcuts').isVisible(), await page.locator('.colors').isVisible(),
+      await button(page, 'skróty').getAttribute('aria-expanded'), await button(page, 'kolory').getAttribute('aria-expanded')];
+    for (const [name, expected] of [
+      ['skróty', [true, false, 'true', 'false']], ['kolory', [false, true, 'false', 'true']], ['skróty', [true, false, 'true', 'false']],
+      ['skróty', [false, false, 'false', 'false']], ['kolory', [false, true, 'false', 'true']], ['kolory', [false, false, 'false', 'false']],
+    ]) {
+      await button(page, name).click();
+      assert.deepEqual(await open(), expected, name);
+    }
+    assert.deepEqual(problems, []);
+  });
+
+  for (const width of WIDTHS) test(`every shortcut is on the list, next to what it does: ${width} px`, async (t) => {
+    const { page } = await openGarden(shared, t, { width });
+    await button(page, 'skróty').click();
+    const groups = await page.locator('.shortcuts').evaluate((panel) => Object.fromEntries([...panel.querySelectorAll('h2')].map((name) => (
+      [name.textContent, [...name.nextElementSibling.querySelectorAll('dt')].map((key) => [key.textContent, key.nextElementSibling.textContent])]))));
+    assert.deepEqual(Object.fromEntries(Object.entries(groups).map(([name, keys]) => [name, keys.map(([key]) => key)])), {
+      'pliki, w widoku pasków': ['↑ ↓', 'PgUp PgDn', 'Home End', 'Enter, spacja'],
+      wersje: ['↑ ↓', 'Home End', 'Enter', 'spacja', 'Ctrl + klik'],
+      wszędzie: ['Esc', 'Tab'],
+    });
+    const lines = await page.locator('.shortcuts :is(dt, dd)').evaluateAll((all) => all.map((element) => {
+      const { left, right, top } = element.getBoundingClientRect();
+      return { text: element.textContent, left, right, top, cut: element.scrollWidth > element.clientWidth };
+    }));
+    lines.forEach(({ text, cut, right }) => assert.ok(text && !cut && right <= 320, text));
+    for (let i = 0; i < lines.length; i += 2) {
+      assert.ok(lines[i].top === lines[i + 1].top && lines[i].right <= lines[i + 1].left, `${lines[i].text}: side by side`);
+    }
+  });
+
+  test('in a low window the panel scrolls, the list and the buttons stay in sight', async (t) => {
+    const { page } = await openGarden(shared, t);
+    await button(page, 'skróty').click();
+    await page.setViewportSize({ width: 1440, height: 400 });
+    const { list, settings, scrolls } = await page.evaluate(() => ({
+      list: document.querySelector('.versions').clientHeight,
+      settings: document.querySelector('.settings').getBoundingClientRect().bottom,
+      scrolls: document.querySelector('.shortcuts').scrollHeight > document.querySelector('.shortcuts').clientHeight,
+    }));
+    assert.ok(list >= 80 && settings <= 400 && scrolls, `${list} ${settings} ${scrolls}`);
+    // The keyboard gets there, too, and it shows.
+    await page.locator('.settings button').first().focus();
+    await page.keyboard.press('Shift+Tab');
+    const [name, outline] = await page.evaluate(() => [document.activeElement.className, getComputedStyle(document.activeElement).outline]);
+    assert.equal(name, 'shortcuts');
+    assert.match(outline, /rgb\(77, 163, 255\) solid 2px/);
+    await page.keyboard.press('End');
+    await page.waitForFunction(() => document.querySelector('.shortcuts').scrollTop > 0);
+  });
+});

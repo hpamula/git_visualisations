@@ -466,9 +466,15 @@ together('behaviour', () => {
     await page.locator('.swatch').first().click();
     await page.locator('.file').first().click();
     await page.locator('.selection').getByText('kopiuj', { exact: true }).click();
-    assert.equal(await page.locator('body [title], select, dialog, [popover], input[type=color], body [style*=url]').count(), 0);
-    const positioned = await page.evaluate(() => [...document.querySelectorAll('body *')]
-      .filter((element) => getComputedStyle(element).position === 'fixed' || getComputedStyle(element).animationName !== 'none').length);
-    assert.equal(positioned, 0);
+    const check = async () => {
+      assert.equal(await page.locator('body [title], select, dialog, [popover], input[type=color], body [style*=url]').count(), 0);
+      const positioned = await page.evaluate(() => [...document.querySelectorAll('body *')]
+        .filter((element) => getComputedStyle(element).position === 'fixed' || getComputedStyle(element).animationName !== 'none').length);
+      assert.equal(positioned, 0);
+    };
+    await check();
+    await page.getByText('skróty', { exact: true }).click();
+    await versions(page).nth(3).hover();
+    await check();
   });
 });
