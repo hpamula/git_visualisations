@@ -588,9 +588,10 @@ header {
 
 /* The file that is pointed at. A hidden text as long as the longest one in the list lies in the same place,
    so that the header is always high enough and never moves the bars. Lines break after any character:
-   then the longest text also has the most lines. */
+   then the longest text also has the most lines. A version takes one line, its subject gives way. */
 .pointed {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 18px;
   white-space: break-spaces;
   line-break: anywhere;
@@ -606,6 +607,16 @@ header {
 
 .pointed .size {
   color: var(--muted);
+}
+
+.one-line {
+  display: flex;
+  overflow: hidden;
+  white-space: pre;
+}
+
+.one-line .size {
+  flex: none;
 }
 
 /* The picked files. They take room from the end of the list, so the bars do not move under the pointer. The

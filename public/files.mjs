@@ -89,7 +89,9 @@ export function createView(element, onDisplay) {
 
   function showName(version = null) {
     const file = files[pointed];
-    pointedName.replaceChildren(...(version ? [version.subject, el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
+    pointedName.className = version ? 'one-line' : '';
+    pointedName.replaceChildren(...(version
+      ? [el('span', { class: 'subject' }, version.subject), el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
       : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${sizeText(file)}`)] : []));
   }
 

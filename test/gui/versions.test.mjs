@@ -183,6 +183,36 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('pointing at a version does not move the files, however long its subject is', async (t) => {
+    const { page } = await shared.open(t, {
+      address: '#repo=meadow',
+      prepare: (server) => {
+        server.failRefresh = true;
+        const repo = server.repos.get('meadow');
+        repo.commit('Start', { 'README.md': 1000 });
+        repo.commit('Keep the order of the list when two of its rows have the same size', { 'README.md': 1200 }, { tags: ['v1.0.0'] });
+        repo.commit(`Explain everything ${'at length, '.repeat(300)}`, { 'README.md': 1250 });
+        repo.commit('Short', { 'README.md': 1300 });
+      },
+    });
+    await waitForFiles(page, 'Short');
+    await barsAreThere(page);
+    const top = () => page.locator('.files').evaluate((list) => list.getBoundingClientRect().top);
+    for (const width of [1440, 1100, 900]) {
+      await page.setViewportSize({ width, height: 900 });
+      await pointAtNothing(page);
+      const before = await top();
+      for (const [index, size] of [[0, '1.3 KB'], [1, '1.2 KB'], [2, '1.2 KB'], [3, '1000 B']]) {
+        await versions(page).nth(index).hover();
+        assert.equal(await top(), before, `${width} px, version ${index}`);
+        assert.ok((await pointedText(page)).endsWith(size));
+        const [line, details] = await page.evaluate(() => ['.pointed', '.pointed .size']
+          .map((name) => document.querySelector(name).getBoundingClientRect().right));
+        assert.ok(details <= line, 'the date and the size are never cut');
+      }
+    }
+  });
+
   test('moving with keys shows the same, and a resting pointer does not take over', async (t) => {
     const { mock, page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
     const repo = mock.repos.get('landscape');
