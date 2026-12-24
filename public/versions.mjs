@@ -36,8 +36,8 @@ function versionRow(version) {
   return row;
 }
 
-// Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { sha, subject, details,
-// names } of // the version that is pointed at, null for none.
+// Rows are bars alone or names with bars, as chosen for files. `onPoint` gets { sha, subject, details, names }
+// of the version that is pointed at, null for none.
 export function createVersionList(onPick, onPoint) {
   const element = el('div', {
     class: 'versions', 'data-view': 'bars', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': strings.versions,
