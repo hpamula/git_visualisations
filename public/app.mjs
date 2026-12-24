@@ -2,7 +2,7 @@
 /* global theme */
 import { api, ApiError } from './api.mjs';
 import { createColors } from './colors.mjs';
-import { button, choice, el, visible } from './dom.mjs';
+import { button, choice, el, slashed, visible } from './dom.mjs';
 import { createView } from './files.mjs';
 import { createHistory } from './history.mjs';
 import { createShortcuts } from './shortcuts.mjs';
@@ -157,7 +157,7 @@ function showRepos() {
   const heading = el('div', { class: 'repo heading' }, strings.groups);
   repoBox.replaceChildren(...(state.repos.length > 1 ? [heading] : []), ...state.repos.map((repo) => el('div', { class: 'repo' },
     button(visible(repo.name), () => pickRepo(repo)),
-    ...(state.repos.length > 1 ? [el('div', { class: 'groups' }, groupButton(repo, 1), groupButton(repo, 2))] : []))));
+    ...(state.repos.length > 1 ? [el('div', { class: 'groups' }, ...slashed([groupButton(repo, 1), groupButton(repo, 2)]))] : []))));
 }
 
 function markRepos() {

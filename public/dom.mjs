@@ -13,10 +13,14 @@ export function el(tag, attributes = {}, ...children) {
 export const button = (text, onclick, attributes = {}) =>
   el('button', { type: 'button', onclick, ...attributes }, text);
 
+// Puts a slash between things to choose from.
+export const slashed = (items) => items.flatMap((item, index) =>
+  index ? [el('span', { class: 'slash', 'aria-hidden': 'true' }, '/'), item] : [item]);
+
 // A row of plain captions, one of them picked. `options` is [[value, caption], ...].
 export function choice(label, options, onPick) {
   const buttons = new Map(options.map(([value, caption]) => [value, button(caption, () => onPick(value))]));
-  const element = el('div', { class: 'choice', role: 'group', 'aria-label': label }, ...buttons.values());
+  const element = el('div', { class: 'choice', role: 'group', 'aria-label': label }, ...slashed([...buttons.values()]));
   const set = (picked) => {
     for (const [value, item] of buttons) item.setAttribute('aria-pressed', String(value === picked));
   };

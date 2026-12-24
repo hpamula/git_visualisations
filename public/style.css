@@ -201,7 +201,11 @@ input[type='range']::-moz-range-thumb {
 
 .choice {
   display: flex;
-  gap: 4px 12px;
+  gap: 5px;
+}
+
+.slash {
+  color: var(--muted);
 }
 
 /* ---- Panel */
@@ -238,7 +242,7 @@ input[type='range']::-moz-range-thumb {
 .groups {
   display: flex;
   flex: none;
-  gap: 2px;
+  gap: 4px;
 }
 
 .groups button {
@@ -575,10 +579,6 @@ header {
   margin-left: auto;
   white-space: nowrap;
   color: var(--muted);
-}
-
-.options .choice {
-  gap: 8px;
 }
 
 /* Only the subject gives way, the SHA is always whole. */
