@@ -3,6 +3,7 @@ import { choice, el, visible } from './dom.mjs';
 import { EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
 import { largest, parts, scales, unit } from './scale.mjs';
+import { createSelection } from './selection.mjs';
 import { formatDate, sizeText, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
 
@@ -36,6 +37,7 @@ export function createView(element) {
   let extensions = [];
   let scope = 'changes';
   let place = null; // what the scroll position belongs to
+  let selectedIn = null; // the repository that the picked files are from
   let notice = '';
   let loading = false;
 
@@ -70,16 +72,38 @@ export function createView(element) {
   // Shows the name of a file in the header and marks its bar; -1 for none.
   function point(index) {
     if (index === pointed) return;
-    rows[pointed]?.setAttribute('aria-selected', 'false');
     rows[pointed]?.removeAttribute('id');
     pointed = index;
     pointedName.replaceChildren(...(index < 0 ? [] : [...nameOf(files[index]), el('span', { class: 'size' }, `  ${sizeText(files[index])}`)]));
     list.removeAttribute('aria-activedescendant');
     if (index < 0) return;
-    rows[index].setAttribute('aria-selected', 'true');
     rows[index].id = 'pointed';
     list.setAttribute('aria-activedescendant', 'pointed');
   }
+
+  // ---- Picking files with a click; they stay picked in the other view, scale and version.
+
+  const selection = createSelection(() => showSelection());
+
+  function showSelection() {
+    files.forEach((file, index) => {
+      const isPicked = selection.has(file.path);
+      rows[index].classList.toggle('picked', isPicked);
+      if (list.dataset.view === 'bars') rows[index].setAttribute('aria-selected', String(isPicked));
+    });
+    selection.show(shown.files);
+  }
+
+  function pick(index) {
+    if (index < 0) return;
+    selection.toggle(files[index].path);
+    showSelection();
+  }
+
+  list.addEventListener('click', (event) => {
+    if (!getSelection().isCollapsed) return; // a part of a name was marked with the mouse, to be copied
+    pick(rows.indexOf(event.target.closest('.file')));
+  });
 
   function toTop() {
     list.scrollTo(0, 0);
@@ -107,16 +131,19 @@ export function createView(element) {
     const created = createRows(view, files, { extensions, value, ruler });
     rows = created.rows;
     list.replaceChildren(...created.groups);
+    showSelection();
 
     pointedLine.hidden = view !== 'bars';
     if (view !== 'bars') {
       bars = [];
       list.removeAttribute('role');
       list.removeAttribute('aria-label');
+      list.removeAttribute('aria-multiselectable');
       return;
     }
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', strings.fileList);
+    list.setAttribute('aria-multiselectable', 'true');
     bars = files.map((file) => ({ indent: indentOf(file), value: value(parts(file)?.at(-1).to ?? 0) }));
     fit();
     room.textContent = '0'.repeat(Math.max(0, ...files.map((file) => ruler.columns(nameText(file)))));
@@ -143,6 +170,11 @@ export function createView(element) {
 
   list.addEventListener('keydown', (event) => {
     if (list.dataset.view !== 'bars' || !files.length || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      pick(pointed);
+      return;
+    }
     const page = Math.max(1, Math.floor(list.clientHeight / ROW.bars) - 1);
     const steps = {
       ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -files.length, End: files.length,
@@ -159,7 +191,10 @@ export function createView(element) {
     list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + ROW.bars - list.clientHeight));
   });
 
-  function show(allFiles, comparison, nextPlace, title, details) {
+  function show(allFiles, comparison, repo, title, details) {
+    const nextPlace = comparison ? `${repo} compare` : repo;
+    if (repo !== selectedIn) selection.clear();
+    selectedIn = repo;
     layout();
     loading = false;
     status.textContent = notice;
@@ -174,7 +209,7 @@ export function createView(element) {
     place = nextPlace;
   }
 
-  const layout = () => { if (!list.isConnected) element.replaceChildren(header, list); };
+  const layout = () => { if (!list.isConnected) element.replaceChildren(header, list, selection.element); };
 
   return {
     // The most popular extensions, from the first. Comes before the first list of files.
@@ -201,7 +236,7 @@ export function createView(element) {
         el('span', { class: 'mono' }, shortSha(version.sha)),
         el('span', { class: 'subject' }, visible(version.subject)));
       const total = (status) => files.filter((file) => file.status === status).length;
-      show(files, true, `${repo} compare`, [side(older), el('span', {}, '→'), side(newer)], [
+      show(files, true, repo, [side(older), el('span', {}, '→'), side(newer)], [
         el('span', { class: 'added' }, strings.added(total('added'))),
         el('span', { class: 'removed' }, strings.removed(total('removed'))),
         el('span', { class: 'changed' }, strings.changed(total('changed'))),
@@ -232,6 +267,7 @@ export function createView(element) {
       facts.replaceChildren();
       options.hidden = true;
       pointedLine.hidden = true;
+      selection.element.hidden = true;
       point(-1);
       files = [];
       rows = [];

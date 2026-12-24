@@ -31,6 +31,12 @@ export function nameOf(file) {
 // The same with the size, as one text as wide as the line in the header.
 export const nameText = (file) => `${file.status ? '  ' : ''}${visiblePath(file.path)}  ${sizeText(file)}`;
 
+// The same as a line to copy.
+export const lineOf = (file) => {
+  const sign = strings.signs[file.status];
+  return `${sign ? `${sign} ` : ''}${visiblePath(file.path)}  ${file.missing ? strings.notInVersion : sizeText(file)}`;
+};
+
 const label = (file) => `${strings.signs[file.status] ?? ''} ${visiblePath(file.path)}, ${sizeText(file)}`.trim();
 
 // The parts of a bar stand side by side; `width` turns the value of a part into a CSS length.

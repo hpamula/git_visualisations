@@ -86,6 +86,15 @@ export const strings = {
   noChanges: 'te wersje mają takie same pliki',
   noFiles: 'ta wersja nie ma plików',
   noContent: 'brak treści',
+
+  selection: 'zaznaczone pliki',
+  selected: (n) => `zaznaczone: ${n}`,
+  copy: 'kopiuj',
+  copied: 'skopiowano',
+  copyByHand: 'naciśnij Ctrl+C',
+  clear: 'wyczyść',
+  notInVersion: 'nie ma w tej wersji',
+
   unknownDate: 'data nieznana',
 
   password: 'hasło',

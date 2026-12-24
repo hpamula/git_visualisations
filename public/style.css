@@ -516,6 +516,25 @@ header {
   color: var(--muted);
 }
 
+/* The picked files. They take room from the end of the list, so the bars do not move under the pointer. */
+.selection {
+  flex: none;
+  padding: 8px 12px 12px 0;
+  border-top: 1px solid var(--muted);
+}
+
+.selection textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  line-height: 18px;
+  resize: none;
+}
+
 .files {
   flex: 1;
   min-height: 0;
@@ -561,8 +580,9 @@ header {
   margin-top: 2px;
 }
 
-/* The row that is pointed at. The line at its start shows also a file that has no bar. */
-.file[aria-selected='true']::before {
+/* The row that is pointed at, and those that are picked. The line at the start shows also a file that has no bar. */
+#pointed::before,
+.bars .picked::before {
   content: '';
   flex: none;
   width: 1px;
@@ -632,7 +652,9 @@ header {
   background-color: var(--muted);
 }
 
-.file[aria-selected='true'] .part {
+#pointed .part,
+.picked .part,
+.names .picked .part::after {
   background-color: var(--fg);
 }
 
