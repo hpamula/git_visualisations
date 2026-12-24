@@ -1,10 +1,11 @@
 // GET /api/extensions: the ranking that gives extensions their colours.
 import assert from 'node:assert/strict';
-import { mkdirSync, renameSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { extensionOf } from '../../public/extensions.mjs';
 import { extensionShares, mostPopular } from '../../src/extensions.mjs';
+import { openRepository } from '../../src/repository.mjs';
 import { addCommit, gitIn, makeRepo, SUBMODULE } from '../support/make-repo.mjs';
 import { clone, send, startServer, tempDir } from './helpers.mjs';
 import { missingIn, setUp } from './remote.mjs';
@@ -96,6 +97,40 @@ describe('GET /api/extensions', { concurrency: 4 }, () => {
     assert.deepEqual(await ask(), ['old', 'kept']);
     addCommit(path, { files: [['b.new', ''], ['c.new', '']], remove: ['a.old', 'b.old'] });
     assert.deepEqual(await ask(), ['new', 'kept']);
+  });
+
+  test('the result is remembered, and the history is not read', async (t) => {
+    const dir = repoWith(join(tempDir(t), 'demo'), ['a.old']);
+    const first = gitIn(dir, ['rev-parse', 'main']);
+    addCommit(dir, { files: [['a.new', '']], remove: ['a.old'] });
+    rmSync(join(dir, '.git', 'objects', first.slice(0, 2), first.slice(2)));
+    const repository = await openRepository(dir);
+    await assert.rejects(repository.versions(), 'the history cannot be read');
+    const shares = await repository.extensionShares();
+    assert.deepEqual([...shares], [['new', 1]]);
+    assert.equal(await repository.extensionShares(), shares);
+  });
+
+  test('ranks the version that the list of versions calls the default', async (t) => {
+    const dir = tempDir(t);
+    const source = repoWith(join(dir, 'source'), ['a.old']);
+    const target = clone(source, join(dir, 'clone'));
+    const newest = addCommit(source, { files: [['a.new', '']], remove: ['a.old'] });
+    gitIn(target, ['fetch', '--quiet', 'origin']); // the local branch stays behind
+    const check = async (sha, extension) => {
+      const repository = await openRepository(target);
+      assert.deepEqual([...(await repository.extensionShares()).keys()], [extension]);
+      assert.equal((await repository.versions()).defaultSha, sha);
+    };
+    await check(newest, 'new');
+    gitIn(target, ['remote', 'set-head', 'origin', '--delete']);
+    await check(newest, 'new');
+    const own = addCommit(target, { files: [['a.own', '']], remove: ['a.old'] });
+    await check(own, 'own');
+    gitIn(target, ['update-ref', '-d', 'refs/remotes/origin/main']);
+    await check(own, 'own');
+    gitIn(target, ['checkout', '--quiet', '--detach', own]);
+    await check(own, 'own');
   });
 
   test('needs a session and only answers GET', async (t) => {

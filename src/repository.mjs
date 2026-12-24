@@ -108,7 +108,7 @@ class Repository {
 
   /** Shares of extensions in the newest version of the default branch. Needs no file contents. */
   async extensionShares() {
-    const { defaultSha: sha } = await this.#loadHistory();
+    const sha = await this.#defaultSha();
     if (sha !== this.#extensions.sha) {
       this.#extensions = { sha, shares: sha ? extensionShares(await this.#tree(sha)) : new Map() };
     }
@@ -199,6 +199,18 @@ class Repository {
       };
     }
     return this.#history;
+  }
+
+  /** The same `defaultSha` as in the list of versions, in most clones without reading the history. */
+  async #defaultSha() {
+    const refs = await this.#readRefs();
+    const originHead = refs.find((ref) => ref.name === ORIGIN_HEAD && ref.commit);
+    if (originHead) return originHead.commit;
+    if (!refs.some((ref) => ref.name.startsWith('refs/remotes/'))) {
+      const { commit } = await this.#readHead();
+      if (commit) return commit;
+    }
+    return (await this.#loadHistory()).defaultSha; // a local branch next to a remote one: ancestry decides
   }
 
   async #readCommits(tips) {
