@@ -1,6 +1,7 @@
 // The list of versions: one or two of them selected, moved through with the keyboard.
 import { el, followPresses, visible } from './dom.mjs';
-import { placeSquares, withMarks } from './marks.mjs';
+import { createSign, placeSquares, withMarks } from './marks.mjs';
+import { GROUP } from './rows.mjs';
 import { scales } from './scale.mjs';
 import { formatDate, formatSize, strings } from './strings.mjs';
 
@@ -101,17 +102,21 @@ export function createVersionList(onPick, onPoint) {
   element.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
   element.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') point(null); });
   element.addEventListener('focusin', (event) => point(event.target.closest('.version')));
-  element.addEventListener('focusout', () => point(null));
+  element.addEventListener('focusout', (event) => { if (!element.contains(event.relatedTarget)) point(null); });
+
+  const signs = {
+    picked: createSign((row, isRelated) => row.classList.toggle('touched', isRelated)),
+    pointed: createSign((row, isRelated) => row.classList.toggle('related', isRelated)),
+  };
 
   function showRelated() {
-    const places = { picked: [], pointed: [] };
-    [...rows].forEach(([sha, row], index) => {
-      for (const kind of ['picked', 'pointed']) {
-        const isRelated = related[kind].has(sha);
-        row.classList.toggle(kind === 'picked' ? 'touched' : 'related', isRelated);
-        if (isRelated) places[kind].push(index / rows.size);
-      }
-    });
+    const all = [...rows];
+    const places = {};
+    for (const kind of ['picked', 'pointed']) {
+      const indexes = all.flatMap(([sha], index) => (related[kind].has(sha) ? [index] : []));
+      places[kind] = indexes.map((index) => index / all.length);
+      signs[kind](indexes.map((index) => all[index][1]));
+    }
     marked.show(places);
   }
 
@@ -138,16 +143,27 @@ export function createVersionList(onPick, onPoint) {
       if (row === pointed) point(null);
       row.remove();
     }
-    let next = element.firstElementChild;
-    for (const row of rows.values()) {
-      if (row === next) next = next.nextElementSibling;
-      else element.insertBefore(row, next);
-    }
+    // As with files, rows come in groups, and those out of sight are skipped. They are counted from the oldest
+    // version, so that new ones change only the first group.
+    const all = [...rows.values()];
+    const count = Math.ceil(all.length / GROUP);
+    while (element.children.length > count) element.firstElementChild.remove();
+    while (element.children.length < count) element.prepend(el('div', { class: 'group', role: 'group' }));
+    [...element.children].forEach((group, index) => {
+      const end = all.length - (count - 1 - index) * GROUP;
+      const members = all.slice(Math.max(0, end - GROUP), end);
+      let next = group.firstElementChild;
+      for (const row of members) {
+        if (row === next) next = next.nextElementSibling;
+        else group.insertBefore(row, next);
+      }
+      group.style.setProperty('--members', members.length);
+    });
 
     showLengths();
     showRelated();
 
-    setCurrent(rows.get(current?.dataset.sha) ?? element.firstElementChild);
+    setCurrent(rows.get(current?.dataset.sha) ?? all[0] ?? null);
     if (focused && !element.contains(document.activeElement)) current?.focus({ preventScroll: true });
   }
 
@@ -183,11 +199,12 @@ export function createVersionList(onPick, onPoint) {
     const row = event.target.closest('.version');
     if (!row || event.altKey || event.ctrlKey || event.metaKey) return;
     byKeys = true;
+    const all = [...rows.values()];
     const targets = {
-      ArrowDown: row.nextElementSibling,
-      ArrowUp: row.previousElementSibling,
-      Home: element.firstElementChild,
-      End: element.lastElementChild,
+      ArrowDown: all[all.indexOf(row) + 1],
+      ArrowUp: all[all.indexOf(row) - 1],
+      Home: all[0],
+      End: all.at(-1),
     };
     if (event.key in targets) {
       if (targets[event.key]) {
@@ -232,19 +249,24 @@ export function createVersionList(onPick, onPoint) {
       display = next;
       if (scale !== display.scale) showLengths();
       if (view === display.view && height === display.height) return;
-      const { scrollTop, clientHeight } = element;
-      const isSeen = (row) => row.offsetTop + row.offsetHeight > scrollTop && row.offsetTop < scrollTop + clientHeight;
-      const first = [...rows.values()].find(isSeen);
+      const list = element.getBoundingClientRect();
+      const isSeen = (item) => {
+        const { top, bottom } = item.getBoundingClientRect();
+        return bottom > list.top && top < list.bottom;
+      };
+      const firstIn = (parent) => [...parent?.children ?? []].find(isSeen);
+      const first = firstIn(firstIn(element));
       const chosen = current && isSeen(current) ? current : null;
       const held = view === display.view ? pointed : null;
-      const offset = held ? held.offsetTop - scrollTop : 0;
+      const topOf = (row) => row.getBoundingClientRect().top - list.top;
+      const offset = held ? topOf(held) : 0;
       if (view !== display.view) point(null);
       element.dataset.view = display.view;
       element.style.setProperty('--row', `${display.height}px`);
       if (display.view === 'bars') placeSquares(element, display.height - 1);
       else placeSquares(element, SUBJECT.height, SUBJECT.top);
       const anchor = held ?? first;
-      if (anchor) element.scrollTop = anchor.offsetTop - offset;
+      if (anchor) element.scrollTop += topOf(anchor) - offset;
       if (!held) chosen?.scrollIntoView({ block: 'nearest' });
       marked.draw();
     },

@@ -296,10 +296,17 @@ input[type='range']::-moz-range-thumb {
   overflow-y: auto;
 }
 
-/* Rows out of sight cost nothing: 48 px is a row with one line of details. */
-.version {
+/* The browser skips groups out of sight. 48 px is a row with one line of details. */
+.versions .group {
   content-visibility: auto;
-  contain-intrinsic-height: auto 48px;
+  contain-intrinsic-height: auto calc(var(--members) * 48px);
+}
+
+.versions[data-view='bars'] .group {
+  contain-intrinsic-height: calc(var(--members) * var(--row));
+}
+
+.version {
   position: relative;
   padding: 4px 8px 5px 36px;
   cursor: pointer;
@@ -414,7 +421,6 @@ input[type='range']::-moz-range-thumb {
 
 /* Bars alone, in rows as high as those of files. */
 .versions[data-view='bars'] .version {
-  contain-intrinsic-height: calc(var(--row) - 1px);
   height: var(--row);
   padding: 0 8px 1px 36px;
 }

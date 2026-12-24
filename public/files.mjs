@@ -4,7 +4,7 @@ import { compareGroups, sideColors } from './compare.mjs';
 import { colorOf, EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, factsOf, GUTTER, indentOf, nameOf, nameText, ROW } from './rows.mjs';
 import { barsOf, largest, orders, scales, unit } from './scale.mjs';
-import { placeSquares, withMarks } from './marks.mjs';
+import { createSign, placeSquares, withMarks } from './marks.mjs';
 import { createSelection } from './selection.mjs';
 import { formatDate, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
@@ -59,6 +59,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   let histories = []; // of the sides, for the second bar
   let withoutHistory = []; // names of repositories, when the order by changes is chosen and cannot be had
   let touched = null; // paths changed by the version that is pointed at
+  let ordered = []; // all files of what is shown, in the order of the list
   let files = []; // those of them that are in the list
   let rows = []; // their elements
   let bars = []; // of each file, see barsOf()
@@ -143,7 +144,6 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
       .map((copies) => (copies.length ? rateText(file, copies) : ''));
     return [factsOf(file), ...rates];
   }
-  const inOrder = (all) => orders[order](all, rateOf);
 
   function setHeight(height) {
     ROW.bars = Math.min(Math.max(height, HEIGHT.min), HEIGHT.max);
@@ -175,15 +175,17 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
 
   const tellFiles = () => onFiles({ picked: selection.paths(), pointed: pointed < 0 ? [] : [files[pointed].path] });
 
+  const signTouched = createSign((row, isTouched) => row.classList.toggle('related', isTouched));
+  const signPicked = createSign((row, isPicked) => {
+    row.classList.toggle('picked', isPicked);
+    row.setAttribute('aria-selected', String(isPicked));
+  });
+
   // Files changed by the version that is pointed at have the second square lit, too.
   function showTouched() {
-    const places = [];
-    files.forEach((file, index) => {
-      const isTouched = touched !== null && touched.has(file.path);
-      rows[index].classList.toggle('related', isTouched);
-      if (isTouched) places.push(index / files.length);
-    });
-    marked.show({ pointed: places });
+    const indexes = files.flatMap((file, index) => (touched?.has(file.path) ? [index] : []));
+    signTouched(indexes.map((index) => rows[index]));
+    marked.show({ pointed: indexes.map((index) => index / files.length) });
   }
 
   // ---- Picking files with a click; they stay picked in the other view, scale and version.
@@ -195,12 +197,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   }, (path) => showInTheMiddle(files.findIndex((file) => file.path === path)));
 
   function showSelection() {
-    files.forEach((file, index) => {
-      const isPicked = selection.has(file.path);
-      rows[index].classList.toggle('picked', isPicked);
-      rows[index].setAttribute('aria-selected', String(isPicked));
-    });
-    selection.show(inOrder(shown.files));
+    signPicked(rows.filter((row, index) => selection.has(files[index].path)));
+    selection.show(ordered);
     tellFiles();
   }
 
@@ -247,16 +245,18 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
 
   // Sizes and rates have a unit each. Rates are always drawn in a linear scale.
   function fit() {
+    width = list.clientWidth;
     const indents = files.map((file) => (list.dataset.view === 'bars' ? indentOf(file) : GUTTER));
     const share = (valueOf) => {
       const drawn = bars.flatMap((own, index) => own.map((bar) => ({ indent: indents[index], value: valueOf(bar) })));
-      return `${unit(drawn, list.clientWidth)}px`;
+      return `${unit(drawn, width)}px`;
     };
     list.style.setProperty('--unit', share(({ size }) => valueOf(size ?? 0)));
     list.style.setProperty('--rate', share(({ rate }) => rate ?? 0));
   }
   const valueOf = (size) => scales[scaleChoice.value()](size, max);
-  new ResizeObserver(fit).observe(list);
+  let width = 0; // of the list, which bars are measured by
+  new ResizeObserver(() => { if (list.clientWidth !== width) fit(); }).observe(list);
 
   function showFiles() {
     const { files: all, sides, kind } = shown;
@@ -264,7 +264,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     const view = viewChoice.value();
     const before = files[pointed]?.path;
     point(-1);
-    files = inOrder(scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
+    ordered = orders[order](all, rateOf);
+    files = scope === 'changes' ? ordered.filter((file) => file.status !== 'same') : ordered;
     max = largest(files);
     scopeChoice.set(scope);
     largestText.textContent = max === null ? '' : strings.largest(max);

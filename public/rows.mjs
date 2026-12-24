@@ -7,7 +7,7 @@ export const ROW = { bars: 6, names: 24 }; // px from one row to the next; that 
 const MARGIN = 6; // px from the edge of a frame to the name
 const INDENT = 16; // px per directory level
 export const GUTTER = 24; // px before all files, for the two squares; as in style.css
-const GROUP = 100; // rows
+export const GROUP = 100; // rows
 
 export const indentOf = (file) => GUTTER + (file.path.split('/').length - 1) * INDENT;
 
@@ -75,12 +75,18 @@ function nameRow(file, lines) {
   return rowOf(file, name, ...others);
 }
 
-// Measures texts in a font of a fixed width; only characters from outside ASCII may differ in it.
+// Measures texts in a font of a fixed width; only characters from outside ASCII may differ in it. They are measured
+// together, and only once: the same few come in every text about sizes and changes.
 export function createRuler(font) {
   const pen = document.createElement('canvas').getContext('2d');
   pen.font = font;
   const column = pen.measureText('0').width;
-  const width = (text) => (isAscii(text) ? text.length * column : pen.measureText(text).width);
+  const widths = new Map(); // characters -> px
+  const width = (text) => {
+    const others = text.replace(/[ -~]+/g, '');
+    if (!widths.has(others)) widths.set(others, pen.measureText(others).width);
+    return (text.length - others.length) * column + widths.get(others);
+  };
   return {
     column,
     width,
