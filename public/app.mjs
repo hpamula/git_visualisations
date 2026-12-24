@@ -45,7 +45,7 @@ theme.onChange(() => themes.set(theme.current()));
 themes.set(theme.current());
 
 document.getElementById('panel').append(
-  repoBox, refreshRow, sizesNote, versionList.element, colors.body, shortcuts.body,
+  repoBox, refreshRow, versionList.element, sizesNote, colors.body, shortcuts.body,
   el('div', { class: 'settings' }, themes.element, shortcuts.toggle, colors.toggle));
 
 const view = createView(document.getElementById('view'), versionList.setDisplay);

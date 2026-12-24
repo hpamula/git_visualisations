@@ -215,6 +215,7 @@ input[type='range']::-moz-range-thumb {
 
 .repos {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: 4px 14px;
   max-height: 30vh;
@@ -368,7 +369,8 @@ input[type='range']::-moz-range-thumb {
 
 /* What the clone lacks. */
 .note {
-  padding: 0 12px 8px;
+  flex: none;
+  padding: 8px 12px 0;
   color: var(--muted);
 }
 

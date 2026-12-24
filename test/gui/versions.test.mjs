@@ -465,6 +465,25 @@ together('bars of versions', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('the note about unknown sizes takes no room from what is above it', async (t) => {
+    const { page } = await shared.open(t, {
+      address: '#repo=garden', prepare: (server) => { server.failRefresh = true; server.delay('/sizes', 500); },
+    });
+    await versions(page).first().waitFor();
+    await page.setViewportSize({ width: 1440, height: 500 });
+    await page.locator('.settings').getByText('skróty').click();
+    const look = () => page.evaluate(() => {
+      const repos = document.querySelector('.repos');
+      return [document.querySelector('.version').getBoundingClientRect().top, repos.clientHeight, repos.scrollHeight > repos.clientHeight];
+    });
+    const before = await look();
+    await page.locator('.note').filter({ hasText: 'bez znanej wielkości' }).waitFor();
+    assert.deepEqual(await look(), before);
+    const [list, note, settings] = await page.evaluate(() => ['.versions', '.note', '.settings']
+      .map((name) => document.querySelector(name).getBoundingClientRect().toJSON()));
+    assert.ok(list.height >= 80 && note.top >= list.bottom && settings.bottom <= 500);
+  });
+
   test('without any known size there are no bars, and everything else works', async (t) => {
     const { page, problems } = await openGarden(shared, t, {
       prepare: (server) => {
