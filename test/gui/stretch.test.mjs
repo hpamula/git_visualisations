@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  eventually, openGarden, openGardenComparison, openGroups, pickedLines, pickView, pointAtNothing, selectedShas, setUp, together, versions, waitForFiles,
+  checkMarks, eventually, openGarden, openGardenComparison, openGroups, pickedLines, pickView, pointAtNothing, selectedShas, setUp, together, versions,
+  waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -123,23 +124,8 @@ together('Shift and arrows in the list of files', () => {
     await page.locator('.file').nth(9).click();
     await press(page, down(30));
     await pointAtNothing(page);
-    const marks = await page.locator('.files').evaluate((list) => {
-      const strip = list.parentElement.querySelector('.marks');
-      const { left, top, height } = strip.getBoundingClientRect();
-      const count = list.querySelectorAll('.file').length;
-      const place = (index) => Math.round((index / count) * (height - 2));
-      const picked = [...list.querySelectorAll('.file')].flatMap((row, index) => (row.classList.contains('picked') ? [place(index)] : []));
-      const found = [...strip.children].map((mark) => mark.getBoundingClientRect());
-      return {
-        isLonger: list.scrollHeight > list.clientHeight,
-        expected: [...new Set(picked)],
-        found: found.map((mark) => Math.round(mark.top - top)),
-        sizes: [...new Set(found.map((mark) => `${mark.left - left} ${mark.width}x${mark.height}`))],
-      };
-    });
-    assert.ok(marks.isLonger);
-    assert.deepEqual(marks.found, marks.expected);
-    assert.deepEqual(marks.sizes, ['0 4x2']);
+    assert.ok(await page.locator('.files').evaluate((list) => list.scrollHeight > list.clientHeight));
+    await checkMarks(page, 'files', { picked: Array.from({ length: 31 }, (_, index) => 9 + index) });
   });
 });
 

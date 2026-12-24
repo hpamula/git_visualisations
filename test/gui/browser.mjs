@@ -347,7 +347,10 @@ export async function checkMarks(page, kind, { picked = [], pointed = [] }, mess
       isLonger: list.scrollHeight > list.clientHeight,
     };
   });
-  const places = (rows) => new Set(isLonger ? rows.map((index) => Math.round((index / count) * (height - 2))) : []);
-  const expected = Object.entries({ picked, pointed }).flatMap(([half, rows]) => [...places(rows)].map((top) => [half, top, 4, 2]));
-  assert.deepEqual(marks, expected, `${message}: marks of ${kind}`);
+  const tops = (rows) => (isLonger ? rows.map((index) => Math.round((index / count) * (height - 2))) : []);
+  const expected = Object.entries({ picked, pointed }).flatMap(([half, rows]) => (
+    [...new Set(tops(rows).flatMap((top) => [top, top + 1]))].sort((a, b) => a - b).map((line) => [half, line, 4])));
+  // Line after line of px, as marks that touch each other are one element.
+  const painted = marks.flatMap(([half, top, width, long]) => Array.from({ length: long }, (_, line) => [half, top + line, width]));
+  assert.deepEqual(painted, expected, `${message}: marks of ${kind}`);
 }
