@@ -73,7 +73,11 @@ export function createHistory({ paths, commits }) {
     },
 
     // The commits that touched any of these files.
-    commitsOf: (list) => new Set(list.flatMap((path) => touchedBy[indexes.get(path)] ?? [])),
+    commitsOf(files) {
+      const shas = new Set();
+      for (const path of files) for (const sha of touchedBy[indexes.get(path)] ?? []) shas.add(sha);
+      return shas;
+    },
 
     // In how many commits up to this version a file existed, and in how many of those it was changed.
     // Its first commit is not a change; merges are not counted.

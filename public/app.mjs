@@ -64,9 +64,15 @@ const view = createView(document.getElementById('view'), {
   onDisplay: versionList.setDisplay,
   onPoint: versionList.pointAtNone,
   onLeave: versionList.pointAtFocus,
-  onFiles(paths) {
-    filesOfInterest = paths;
-    markVersions();
+  onPicked(paths, isLocked) {
+    marked.picked = paths;
+    areLocked = isLocked;
+    markVersions('picked');
+    showIdle();
+  },
+  onPointed(paths) {
+    marked.pointed = paths;
+    markVersions('pointed');
   },
   historyOf,
   isHistoryComing: (id) => histories.get(id)?.isComing ?? false,
@@ -182,7 +188,7 @@ function markRepos() {
   const rows = [...repoBox.children].slice(-state.repos.length);
   state.repos.forEach((repo, index) => {
     const [name, ...groups] = rows[index].querySelectorAll('button');
-    name.setAttribute('aria-pressed', String(repo === state.repo));
+    name.setAttribute('aria-pressed', String(isOpen(repo))); // a click on one that could not be read tries again
     groups.forEach((item, at) => item.setAttribute('aria-pressed', String(state.groups.get(repo.id)?.group === at + 1)));
   });
   const missing = [1, 2].filter((group) => !membersOf(group).length);
@@ -197,7 +203,7 @@ const membersOf = (group) => state.repos.filter(({ id }) => state.groups.get(id)
 const isComparingGroups = () => [1, 2].every((group) => membersOf(group).length);
 const onScreen = () => (isComparingGroups() ? state.repos.filter(({ id }) => state.groups.has(id)) : [state.repo]);
 const selectionIn = (repo) => [state.groups.get(repo.id)?.sha ?? LATEST];
-const isOpen = (repo) => repo === state.repo && Boolean(known.get(repo.id)?.latest || asking.has(repo.id));
+const isOpen = (repo) => repo === state.repo && (known.has(repo.id) || asking.has(repo.id));
 const listedInsteadOf = (repo) => (isComparingGroups() && !state.groups.has(repo.id) ? membersOf(2)[0] : repo);
 
 // The open repository joins with the version that is chosen in its list.
@@ -239,7 +245,7 @@ function goTo(repo, selected, method) {
   writeAddress(method);
   if (isNew && known.has(repo.id)) showVersions({ reveal: true });
   else versionList.setSelected(selectedShas());
-  markVersions();
+  markVersions('picked', 'pointed');
   showRefreshStatus();
   showFiles();
   versionsOf(repo.id).then(() => { if (repo === state.repo) refreshAll(); }, (error) => onError(error, () => {}));
@@ -260,11 +266,13 @@ function askForVersions(id) {
       throw new DOMException('Nobody needs it any more', 'AbortError');
     }
     asking.delete(id);
+    if (data) versionsCame(id, data);
+    markRepos();
     if (error) throw error;
-    versionsCame(id, data);
     return null;
   });
   asking.set(id, answer);
+  markRepos();
   return answer;
 }
 
@@ -307,7 +315,6 @@ const selectedShas = () => state.selected.map((sha) => (sha === LATEST ? known.g
 function showVersions(options) {
   versionList.setVersions(known.get(state.repo.id).versions);
   versionList.setSelected(selectedShas(), options);
-  showIdle();
   loadHistory(state.repo.id);
   loadSizes();
 }
@@ -315,11 +322,11 @@ function showVersions(options) {
 function select(shas, method = 'pushState') {
   const { latest } = known.get(state.repo.id);
   const chosen = isComparingGroups() ? shas.slice(-1) : shas;
+  if (isShown() && chosen.join() === selectedShas().join()) return;
   state.selected = chosen.map((sha) => (sha === latest ? LATEST : sha));
   if (state.groups.has(state.repo.id) && chosen.length === 1) [state.groups.get(state.repo.id).sha] = state.selected;
   state.gone.clear();
   versionList.setSelected(chosen);
-  showIdle();
   writeAddress(method);
   showFiles();
 }
@@ -327,7 +334,8 @@ function select(shas, method = 'pushState') {
 // ---- Which commits changed which files
 
 const histories = new Map(); // repo id -> { shas, history, isComing, answer }, the history is null until it comes
-let filesOfInterest = { picked: [], pointed: [], isLocked: false }; // paths, and whether the picked ones can change
+const marked = { picked: new Set(), pointed: [] }; // paths of files whose commits stand out in the list of versions
+let areLocked = false; // whether nothing changes which files are picked
 
 // Only a history that goes as far as this commit: new commits come before the history that tells about them.
 function historyOf(id, sha) {
@@ -335,28 +343,32 @@ function historyOf(id, sha) {
   return history?.knows(sha) ? history : null;
 }
 
-function markVersions() {
+// `kinds` are 'picked' and 'pointed'.
+function markVersions(...kinds) {
   const history = histories.get(state.repo?.id)?.history;
-  const commitsOf = (paths) => history?.commitsOf(paths) ?? new Set();
-  versionList.mark({ picked: commitsOf(filesOfInterest.picked), pointed: commitsOf(filesOfInterest.pointed) });
-  showIdle();
+  for (const kind of kinds) versionList.mark(kind, history?.commitsOf(marked[kind]) ?? new Set());
 }
 
-// A click on a version shows it and picks the files that it changed; with Ctrl it only puts them back.
+// A click on a version shows it and picks the files that it changed; with Ctrl it only puts them back. Until the history
+// has come, colours tell that there is nothing to put back.
 async function pickFilesOf(sha, isAdding) {
   const { id } = state.repo;
-  if (!historyOf(id, sha)) await loadHistory(id);
+  if (areLocked) return;
+  if (isAdding && !historyOf(id, sha)) await loadHistory(id);
   const paths = state.repo?.id === id && historyOf(id, sha)?.pathsOf(sha);
   if (paths) view.pick(paths, isAdding);
 }
 
+// Whether the chosen versions are on the screen or on their way. Otherwise there is an error in place of files, or a
+// remark about a version that is gone, and choosing the same ones again takes it away.
+const isShown = () => shownKey !== null && !goneOnScreen().length;
+
 // The only version that is shown, when all its files are picked already or cannot be: a click on it changes nothing.
 function showIdle() {
   const [sha, ...others] = state.repo ? selectedShas() : [];
-  const { picked, isLocked } = filesOfInterest;
-  const paths = historyOf(state.repo?.id, sha)?.pathsOf(sha);
-  const isIdle = sha !== undefined && !others.length && (isLocked || (paths && paths.isSubsetOf(new Set(picked))));
-  versionList.setIdle(isIdle ? sha : null, isLocked);
+  const isIdle = sha !== undefined && !others.length && isShown()
+    && (areLocked || historyOf(state.repo.id, sha)?.pathsOf(sha).isSubsetOf(marked.picked));
+  versionList.setIdle(isIdle ? sha : null, areLocked);
 }
 
 // Asks again only when there are other commits, or when the last answer was an error. Until the new history comes, or
@@ -384,7 +396,8 @@ async function readHistory(id, entry) {
   if (failure) onError(failure, () => {}); // only an addition: files are shown without it
   if (!state.repo) return;
   view.historyChanged();
-  markVersions();
+  markVersions('picked', 'pointed');
+  showIdle();
   versionList.pointAgain();
 }
 
@@ -506,12 +519,15 @@ function showMessage(text) {
   cancel('files');
   shownKey = null;
   view.showMessage(text);
+  showIdle();
 }
 
 const about = (repo, text) => (isComparingGroups() ? strings.about([visible(repo.name)], text) : text);
 
+const goneOnScreen = () => onScreen().filter(({ id }) => state.gone.has(id));
+
 function showNotice() {
-  const repos = onScreen().filter(({ id }) => state.gone.has(id)).map(({ name }) => visible(name));
+  const repos = goneOnScreen().map(({ name }) => visible(name));
   view.setNotice(!repos.length ? '' : isComparingGroups() ? strings.about(repos, strings.versionGone) : strings.versionGone);
 }
 
@@ -543,12 +559,13 @@ async function showFiles() {
   }
   const key = sides.map(({ group, repo, sha }) => [group, repo.id, sha].join(':')).join();
   const isRetry = key === shownKey; // goes on without a word, as the files are on the screen
+  shownKey = unknown.length ? null : key;
+  showIdle();
   if (isRetry && !lacking) return;
   if (!isRetry) {
     retries = 0;
     view.showLoading();
   }
-  shownKey = unknown.length ? null : key;
   const lackingBefore = lacking;
   lacking = 0;
 
@@ -593,20 +610,28 @@ async function showFiles() {
         }));
       }
 
-      // Sizes may be missing because the server is still fetching them or is offline: ask again, first
-      // a few times after a while, later with every refresh.
-      if (lacking) {
-        retries += 1;
-        if (retries <= RETRIES) retryTimer = setTimeout(showFiles, RETRY_INTERVAL);
-      } else {
+      if (lacking) retryLater();
+      else {
         for (const { repo, sha } of sides) if (repo === state.repo) opened.add(sha);
         loadMissingSizes();
       }
       await past;
     });
   } catch (error) {
-    onError(error, (text) => showMessage(about(error.repo, text)));
+    onError(error, (text) => {
+      if (isRetry) {
+        lacking = lackingBefore;
+        retryLater();
+      } else showMessage(about(error.repo, text));
+    });
   }
+}
+
+// Sizes may be missing because the server is still fetching them or is offline: they are asked for again, first
+// a few times after a while, later with every refresh.
+function retryLater() {
+  retries += 1;
+  if (retries <= RETRIES) retryTimer = setTimeout(showFiles, RETRY_INTERVAL);
 }
 
 // ---- Start and password

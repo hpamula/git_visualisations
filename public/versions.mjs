@@ -49,7 +49,7 @@ export function createVersionList(onPick, onPoint, onSpan) {
   });
   const marked = withMarks(element);
   let rows = new Map();
-  let related = { picked: new Set(), pointed: new Set() }; // shas, see mark()
+  const related = { picked: new Set(), pointed: new Set() }; // shas, see mark()
   let current = null; // the one row reachable with Tab
   let idle = null; // sha, see setIdle()
   let spanFrom = null; // sha where Shift and arrows began
@@ -113,22 +113,21 @@ export function createVersionList(onPick, onPoint, onSpan) {
     isKeyed ||= event.target.matches(':focus-visible');
     point(event.target.closest('.version'));
   });
-  element.addEventListener('focusout', (event) => { if (!element.contains(event.relatedTarget)) point(null); });
+  // When the whole window loses the focus, the row is still the active element.
+  element.addEventListener('focusout', (event) => {
+    if (!element.contains(event.relatedTarget ?? document.activeElement)) point(null);
+  });
 
   const signs = {
     picked: createSign((row, isRelated) => row.classList.toggle('touched', isRelated)),
     pointed: createSign((row, isRelated) => row.classList.toggle('related', isRelated)),
   };
 
-  function showRelated() {
+  function showRelated(kind) {
     const all = [...rows];
-    const places = {};
-    for (const kind of ['picked', 'pointed']) {
-      const indexes = all.flatMap(([sha], index) => (related[kind].has(sha) ? [index] : []));
-      places[kind] = indexes.map((index) => index / all.length);
-      signs[kind](indexes.map((index) => all[index][1]));
-    }
-    marked.show(places);
+    const indexes = all.flatMap(([sha], index) => (related[kind].has(sha) ? [index] : []));
+    signs[kind](indexes.map((index) => all[index][1]));
+    marked.show(kind, indexes.map((index) => index / all.length));
   }
 
   function setCurrent(row) {
@@ -172,7 +171,8 @@ export function createVersionList(onPick, onPoint, onSpan) {
     });
 
     showLengths();
-    showRelated();
+    showRelated('picked');
+    showRelated('pointed');
 
     setCurrent(rows.get(current?.dataset.sha) ?? all[0] ?? null);
     if (focused && !element.contains(document.activeElement)) current?.focus({ preventScroll: true });
@@ -238,11 +238,11 @@ export function createVersionList(onPick, onPoint, onSpan) {
     element: marked.element,
     setVersions,
 
-    // Commits that changed picked files have a white bar, those that changed the file that is pointed at have
-    // the second square lit. The two do not depend on each other. Both are sets of shas.
-    mark(shas) {
-      related = shas;
-      showRelated();
+    // Commits that changed 'picked' files have a white bar, those that changed the one that is 'pointed' at have the
+    // second square lit. The two do not depend on each other. `shas` is a set.
+    mark(kind, shas) {
+      related[kind] = shas;
+      showRelated(kind);
     },
 
     setSelected,

@@ -5,13 +5,17 @@ import { lineOf } from './rows.mjs';
 import { strings } from './strings.mjs';
 
 const MAX_LINES = 8; // more of them scroll
+const MANY = 2000; // lines, which the browser needs about 50 ms to lay out
+const PAUSE = 150; // ms without a change, before so many lines are written: a key held down brings one after another
 
 // `onLine` gets the path of the file whose line is clicked or reached with an arrow, `onLock` is told that the picked
 // files are locked, so that nothing changes them, or no longer. That is not remembered: it belongs to what is picked now.
 export function createSelection(onClear, onLine, onLock) {
-  const paths = new Set();
+  let paths = new Set(); // another one after every change
+  let files = []; // see show()
   let shown = []; // paths, one per line
   let added = null; // the path picked last, until its line is in sight
+  let writing = null; // a timer, while the lines wait to be written
   const count = el('span');
   const status = el('span', { role: 'status' });
   const text = el('textarea', {
@@ -23,6 +27,7 @@ export function createSelection(onClear, onLine, onLock) {
   const lock = choice(strings.lock, Object.entries(strings.locks), (value) => {
     isLocked = value === 'on';
     lock.set(value);
+    showClear();
     onLock();
   });
   lock.element.prepend(el('span', {}, `${strings.lock}:`));
@@ -30,6 +35,24 @@ export function createSelection(onClear, onLine, onLock) {
   const element = el('div', { class: 'selection', hidden: '' },
     el('div', { class: 'facts' }, count, copyButton, clearButton, lock.element, status),
     text);
+
+  function write() {
+    clearTimeout(writing);
+    writing = null;
+    const present = files.filter((file) => paths.has(file.path));
+    const missing = paths.difference(new Set(present.map((file) => file.path)));
+    const picked = [...present, ...[...missing].sort().map((path) => ({ path, missing: true }))];
+    shown = picked.map((file) => file.path);
+    const { scrollTop } = text;
+    text.value = picked.map(lineOf).join('\n');
+    reached = null;
+    const line = shown.indexOf(added);
+    added = null;
+    const height = text.scrollHeight / picked.length;
+    text.scrollTop = line < 0 ? scrollTop : (line + 0.5) * height - text.clientHeight / 2;
+  }
+
+  const showClear = () => clearButton.setAttribute('aria-disabled', String(!paths.size || isLocked));
 
   let reached = null; // index of the line whose file was shown last
 
@@ -54,12 +77,13 @@ export function createSelection(onClear, onLine, onLock) {
 
   function dismiss() {
     if (!paths.size || isLocked) return;
-    paths.clear();
+    paths = new Set();
     onClear();
   }
 
   async function copy() {
     if (!paths.size) return;
+    if (writing) write();
     try {
       await navigator.clipboard.writeText(text.value);
       status.textContent = strings.copied;
@@ -76,38 +100,29 @@ export function createSelection(onClear, onLine, onLock) {
   return {
     element,
     has: (path) => paths.has(path),
-    paths: () => [...paths],
+    paths: () => paths,
     isLocked: () => isLocked,
     // `path` is the one that was reached last, null for none.
-    replace(list, path) {
-      const next = [...list];
-      paths.clear();
-      for (const each of next) paths.add(each);
+    replace(next, path) {
+      paths = next;
       added = path;
     },
-    clear: () => paths.clear(),
+    clear() { paths = new Set(); },
     dismiss,
 
-    // `files` are all files of what is shown, in the order of the list; picked ones missing there go last.
-    show(files) {
+    // `all` files of what is shown, in the order of the list; picked ones missing there go last.
+    show(all) {
+      files = all;
       element.hidden = false;
       text.hidden = !paths.size;
       copyButton.setAttribute('aria-disabled', String(!paths.size));
-      clearButton.setAttribute('aria-disabled', String(!paths.size || isLocked));
-      const present = files.filter((file) => paths.has(file.path));
-      const missing = paths.difference(new Set(present.map((file) => file.path)));
-      const picked = [...present, ...[...missing].sort().map((path) => ({ path, missing: true }))];
-      shown = picked.map((file) => file.path);
-      const { scrollTop } = text;
+      showClear();
       status.textContent = '';
       count.textContent = strings.selected(paths.size);
-      text.rows = Math.min(picked.length, MAX_LINES);
-      text.value = picked.map(lineOf).join('\n');
-      reached = null;
-      const line = shown.indexOf(added);
-      added = null;
-      const height = text.scrollHeight / picked.length;
-      text.scrollTop = line < 0 ? scrollTop : (line + 0.5) * height - text.clientHeight / 2;
+      text.rows = Math.min(paths.size, MAX_LINES);
+      clearTimeout(writing);
+      if (paths.size > MANY) writing = setTimeout(write, PAUSE);
+      else write();
     },
   };
 }

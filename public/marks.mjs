@@ -2,6 +2,7 @@
 import { el } from './dom.mjs';
 
 const SQUARE = { most: 7, least: 4, dot: 3 }; // px
+const MARK = 2; // px, its height
 
 // The first square is lit when the row is picked and otherwise only a dot, the second one when it is pointed
 // at or has to do with what is pointed at in the other list. They stand in the middle of `height` px, which begin
@@ -35,29 +36,39 @@ export function createSign(set) {
 // to do with picked rows of the other list, in the right half with the one that is pointed at.
 export function withMarks(list) {
   const strip = el('div', { class: 'marks' });
-  let places = {}; // { picked, pointed }, fractions of the length of the list
+  const places = { picked: [], pointed: [] }; // fractions of the length of the list
 
-  const marksOf = (kind) => {
-    const lines = new Set((places[kind] ?? []).map((place) => Math.round(place * (strip.clientHeight - 2))));
-    return [...lines].map((top) => {
+  // Marks that touch each other are one element: they are drawn again with every move of the pointer, and there may be
+  // one for every px.
+  function marksOf(kind, room) {
+    const spans = [];
+    for (const place of places[kind]) {
+      const top = Math.round(place * room);
+      if (top > (spans.at(-1)?.bottom ?? -1)) spans.push({ top, bottom: top });
+      spans.at(-1).bottom = top + MARK;
+    }
+    return spans.map(({ top, bottom }) => {
       const mark = el('span', { class: `of-${kind}` });
       mark.style.setProperty('top', `${top}px`);
+      mark.style.setProperty('height', `${bottom - top}px`);
       return mark;
     });
-  };
+  }
 
   // To be called also when rows get another height; the height of the list itself is watched here.
   function draw() {
     const isLonger = list.scrollHeight > list.clientHeight;
-    strip.replaceChildren(...(isLonger ? ['picked', 'pointed'].flatMap(marksOf) : []));
+    const room = strip.clientHeight - MARK;
+    strip.replaceChildren(...(isLonger ? ['picked', 'pointed'].flatMap((kind) => marksOf(kind, room)) : []));
   }
   new ResizeObserver(draw).observe(list);
 
   return {
     element: el('div', { class: 'marked' }, list, strip),
     draw,
-    show(next) {
-      places = next;
+    // `kind` is 'picked' or 'pointed'.
+    show(kind, all) {
+      places[kind] = all;
       draw();
     },
   };
