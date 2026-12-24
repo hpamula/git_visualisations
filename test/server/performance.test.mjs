@@ -45,6 +45,13 @@ async function checkAnswers(t, path, first, last) {
     assertFast(times);
   });
 
+  await t.test('sizes of all versions', async (t) => {
+    const { json, times } = await measure(t, path, 'sizes');
+    assert.equal(json.sizes.length, COMMITS);
+    assert.ok(json.sizes.every(({ size }) => size > 0));
+    assertFast(times);
+  });
+
   await t.test('comparison of the oldest version with the newest', async (t) => {
     const { json } = await measure(t, path, `compare/${first}/${last}`);
     assert.equal(json.files.length, FILES);

@@ -517,7 +517,7 @@ function assertNotFound({ status, headers, json }, message) {
 test('an unknown repository is not found', async (t) => {
   const { commits, ...api } = await serveOdd(t);
   for (const id of ['other', 'DEMO', 'demo%20', '__proto__', 'constructor', '..', '%2e%2e%2fdemo', '--output=x']) {
-    for (const route of ['versions', `files/${commits.last}`, `compare/${commits.first}/${commits.last}`]) {
+    for (const route of ['versions', 'sizes', `files/${commits.last}`, `compare/${commits.first}/${commits.last}`]) {
       assertNotFound(await api.get(`/api/repos/${id}/${route}`), `${id} ${route}`);
     }
     assertNotFound(await api.post(`/api/repos/${id}/refresh`), `${id} refresh`);
@@ -616,6 +616,7 @@ test('reading changes nothing in the repository', async (t) => {
     await api.files(sha);
     await api.compare(commits.first, sha);
   }
+  assert.equal((await api.get('/api/repos/demo/sizes')).status, 200);
   assert.deepEqual(snapshot(dir), before);
   assert.equal(gitIn(dir, ['count-objects', '-v']), objects);
 });
