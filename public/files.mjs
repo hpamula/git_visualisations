@@ -1,7 +1,7 @@
 // The main view: a header, and the list of files in one of two views, in one of two scales.
-import { choice, el, visible, visiblePath } from './dom.mjs';
+import { choice, el, visible } from './dom.mjs';
 import { EXTENSION_COLORS } from './extensions.mjs';
-import { createRows, createRuler, indentOf, nameOf, ROW } from './rows.mjs';
+import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
 import { largest, parts, scales, unit } from './scale.mjs';
 import { formatDate, sizeText, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
@@ -58,12 +58,14 @@ export function createView(element) {
   const empty = el('span');
   const legend = el('div', { class: 'legend' });
   const pointedName = el('div');
-  const longestName = el('div', { class: 'longest' });
-  const pointedLine = el('div', { class: 'pointed mono' }, pointedName, longestName);
-  const header = el('header', {}, el('div', { class: 'title' }, what, status, options), facts, pointedLine);
+  const room = el('div', { class: 'room' });
+  const pointedLine = el('div', { class: 'pointed mono' }, pointedName, room);
+  const header = el('header', {},
+    el('div', { class: 'about' },
+      el('div', { class: 'title' }, el('div', { class: 'left' }, what, status), options),
+      facts),
+    pointedLine);
   const list = el('div', { class: 'files', tabindex: '0' });
-
-  const nameAndSize = (file) => [...nameOf(file), el('span', { class: 'size' }, sizeText(file))];
 
   // Shows the name of a file in the header and marks its bar; -1 for none.
   function point(index) {
@@ -71,7 +73,7 @@ export function createView(element) {
     rows[pointed]?.setAttribute('aria-selected', 'false');
     rows[pointed]?.removeAttribute('id');
     pointed = index;
-    pointedName.replaceChildren(...(index < 0 ? [] : nameAndSize(files[index])));
+    pointedName.replaceChildren(...(index < 0 ? [] : [...nameOf(files[index]), el('span', { class: 'size' }, `  ${sizeText(files[index])}`)]));
     list.removeAttribute('aria-activedescendant');
     if (index < 0) return;
     rows[index].setAttribute('aria-selected', 'true');
@@ -117,13 +119,7 @@ export function createView(element) {
     list.setAttribute('aria-label', strings.fileList);
     bars = files.map((file) => ({ indent: indentOf(file), value: value(parts(file)?.at(-1).to ?? 0) }));
     fit();
-    let longest = null;
-    let room = -1;
-    for (const file of files) {
-      const width = ruler.width(visiblePath(file.path) + sizeText(file));
-      if (width > room) [longest, room] = [file, width];
-    }
-    longestName.replaceChildren(...(longest ? nameAndSize(longest) : []));
+    room.textContent = '0'.repeat(Math.max(0, ...files.map((file) => ruler.columns(nameText(file)))));
     if (before !== undefined) point(files.findIndex((file) => file.path === before));
   }
 
@@ -137,9 +133,13 @@ export function createView(element) {
     if (byKeys) pointAt(event);
     byKeys = false;
   });
+  list.addEventListener('pointerdown', (event) => {
+    byKeys = false;
+    pointAt(event);
+  });
   list.addEventListener('wheel', () => { byKeys = false; }, { passive: true });
   // A lifted finger also leaves; the name it asked for stays.
-  list.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch' && !byKeys) point(-1); });
+  list.addEventListener('pointerleave', (event) => { if (event.pointerType !== 'touch') point(-1); });
 
   list.addEventListener('keydown', (event) => {
     if (list.dataset.view !== 'bars' || !files.length || event.ctrlKey || event.altKey || event.metaKey) return;

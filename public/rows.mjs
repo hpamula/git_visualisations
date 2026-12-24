@@ -28,6 +28,9 @@ export function nameOf(file) {
   ];
 }
 
+// The same with the size, as one text as wide as the line in the header.
+export const nameText = (file) => `${file.status ? '  ' : ''}${visiblePath(file.path)}  ${sizeText(file)}`;
+
 const label = (file) => `${strings.signs[file.status] ?? ''} ${visiblePath(file.path)}, ${sizeText(file)}`.trim();
 
 // The parts of a bar stand side by side; `width` turns the value of a part into a CSS length.
@@ -58,7 +61,14 @@ export function createRuler(font) {
   const pen = document.createElement('canvas').getContext('2d');
   pen.font = font;
   const column = pen.measureText('0').width;
-  return { column, width: (text) => (isAscii(text) ? text.length * column : pen.measureText(text).width) };
+  const width = (text) => (isAscii(text) ? text.length * column : pen.measureText(text).width);
+  return {
+    column,
+    width,
+    // How many characters of ASCII take at least as many lines. A wide character that does not fit at the
+    // end of a line leaves a gap there, hence the extra tenth.
+    columns: (text) => (isAscii(text) ? text.length : Math.ceil((width(text) / column) * 1.1) + 1),
+  };
 }
 
 // The room taken by the longest name in its row, in px.
