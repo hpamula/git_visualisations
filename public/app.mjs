@@ -32,7 +32,10 @@ const refreshStatus = el('span', { role: 'status' });
 const refreshRow = el('div', { class: 'refresh', hidden: '' }, refreshButton, refreshStatus);
 const sizesNote = el('div', { class: 'note', hidden: '' });
 const versionList = createVersionList(
-  (sha, join) => select(pick(selectedShas(), sha, join)),
+  (sha, what) => {
+    if (what !== 'remove') select(pick(selectedShas(), sha, what === 'join'));
+    if (what !== 'join') pickFilesOf(sha, what === 'show');
+  },
   (version) => {
     const paths = version ? historyOf(state.repo.id, version.sha)?.pathsOf(version.sha) ?? null : null;
     if (paths) version.details.push(strings.touchedFiles(paths.size));
@@ -68,6 +71,12 @@ const view = createView(document.getElementById('view'), {
   isHistoryComing: (id) => histories.get(id)?.isComing ?? false,
 });
 versionList.setDisplay(view.display());
+
+// ---- The frame around what has the focus is for those who move with Tab: another key after a click shows none
+
+const setTabbing = (isTabbing) => document.documentElement.toggleAttribute('data-tabbing', isTabbing);
+addEventListener('keydown', (event) => { if (event.key === 'Tab') setTabbing(true); }, true);
+addEventListener('pointerdown', () => setTabbing(false), true);
 
 // ---- Keys that work everywhere, except where text is typed
 
@@ -289,6 +298,7 @@ const selectedShas = () => state.selected.map((sha) => (sha === LATEST ? known.g
 function showVersions(options) {
   versionList.setVersions(known.get(state.repo.id).versions);
   versionList.setSelected(selectedShas(), options);
+  showIdle();
   loadHistory(state.repo.id);
   loadSizes();
 }
@@ -300,6 +310,7 @@ function select(shas, method = 'pushState') {
   if (state.groups.has(state.repo.id) && chosen.length === 1) [state.groups.get(state.repo.id).sha] = state.selected;
   state.gone.clear();
   versionList.setSelected(chosen);
+  showIdle();
   writeAddress(method);
   showFiles();
 }
@@ -307,7 +318,7 @@ function select(shas, method = 'pushState') {
 // ---- Which commits changed which files
 
 const histories = new Map(); // repo id -> { shas, history, isComing, answer }, the history is null until it comes
-let filesOfInterest = { picked: [], pointed: [] }; // paths
+let filesOfInterest = { picked: [], pointed: [], isLocked: false }; // paths, and whether the picked ones can change
 
 // Only a history that goes as far as this commit: new commits come before the history that tells about them.
 function historyOf(id, sha) {
@@ -319,6 +330,24 @@ function markVersions() {
   const history = histories.get(state.repo?.id)?.history;
   const commitsOf = (paths) => history?.commitsOf(paths) ?? new Set();
   versionList.mark({ picked: commitsOf(filesOfInterest.picked), pointed: commitsOf(filesOfInterest.pointed) });
+  showIdle();
+}
+
+// A click on a version shows it and picks the files that it changed; with Ctrl it only puts them back.
+async function pickFilesOf(sha, isAdding) {
+  const { id } = state.repo;
+  if (!historyOf(id, sha)) await loadHistory(id);
+  const paths = state.repo?.id === id && historyOf(id, sha)?.pathsOf(sha);
+  if (paths) view.pick(paths, isAdding);
+}
+
+// The only version that is shown, when all its files are picked already or cannot be: a click on it changes nothing.
+function showIdle() {
+  const [sha, ...others] = state.repo ? selectedShas() : [];
+  const { picked, isLocked } = filesOfInterest;
+  const paths = historyOf(state.repo?.id, sha)?.pathsOf(sha);
+  const isIdle = sha !== undefined && !others.length && (isLocked || (paths && paths.isSubsetOf(new Set(picked))));
+  versionList.setIdle(isIdle ? sha : null);
 }
 
 // Asks again only when there are other commits, or when the last answer was an error. Until the new history comes, or
@@ -442,14 +471,20 @@ document.addEventListener('visibilitychange', () => {
 
 // ---- Files of the selected versions
 
-let extensions = null; // a promise: asked for once, so that colours keep their meaning until the page is reloaded
+// The most popular extensions in these repositories together. Asked for once, so that colours keep their meaning until
+// other repositories are chosen or the page is reloaded.
+const rankings = new Map(); // ids -> a promise of extensions
 
-function loadExtensions() {
-  extensions ??= api.extensions().then((data) => {
-    colors.setExtensions(data.extensions);
-    view.setExtensions(data.extensions);
-  }).catch(() => { extensions = null; }); // files are shown without them; the next list asks again
-  return extensions;
+function rankingOf(repos) {
+  const ids = [...new Set(repos.map(({ id }) => id))].toSorted();
+  const key = ids.join();
+  if (!rankings.has(key)) {
+    rankings.set(key, api.extensions(ids).then(({ extensions }) => extensions, () => {
+      rankings.delete(key); // files are shown without them; the next list asks again
+      return [];
+    }));
+  }
+  return rankings.get(key);
 }
 
 let shownKey = null; // of the files that are on the screen or on their way, null when there are none
@@ -527,8 +562,10 @@ async function showFiles() {
 
       const past = Promise.allSettled(sides.map(({ repo }) => step(repo, loadHistory(repo.id))));
       const lists = Promise.all(sides.map(({ repo, sha }) => step(repo, api.files(repo.id, sha, signal))));
-      const [answers] = await Promise.all([lists, loadExtensions()]);
+      const [answers, extensions] = await Promise.all([lists, rankingOf(sides.map(({ repo }) => repo))]);
       signal.throwIfAborted();
+      colors.setExtensions(extensions);
+      view.setExtensions(extensions);
       view.show(sides.map(({ group, repo, sha }, index) => {
         const { versions, latest } = known.get(repo.id);
         return { group, repo, version: versions.find((version) => version.sha === sha), isNewest: sha === latest, files: answers[index].files };

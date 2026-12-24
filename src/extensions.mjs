@@ -1,4 +1,4 @@
-// Which extensions are the most popular, over all repositories together.
+// Which extensions are the most popular, over a few repositories together.
 import { extensionOf } from '../public/extensions.mjs';
 
 /** Map of extension -> its share among the files of one tree; submodules are not files. */

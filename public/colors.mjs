@@ -136,6 +136,10 @@ export function createColors() {
 
   const rows = el('div');
   function setExtensions(list) {
+    if (list.join() !== extensions.join()) showExtensions(list);
+  }
+
+  function showExtensions(list) {
     close();
     extensions = list;
     rows.replaceChildren(...theme.roles.map((role) => {
@@ -145,7 +149,7 @@ export function createColors() {
     }));
     showValues();
   }
-  setExtensions([]);
+  showExtensions([]);
 
   const body = el('div', { class: 'colors', id: 'colors', hidden: '' },
     el('div', { class: 'color heading' }, el('span'),

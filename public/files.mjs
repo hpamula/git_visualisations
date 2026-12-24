@@ -1,5 +1,5 @@
 // The main view: a header, and the list of files in one of two views, in one of two scales.
-import { button, choice, el, followPresses, visible } from './dom.mjs';
+import { button, choice, el, followPresses, isRemoving, visible } from './dom.mjs';
 import { compareGroups, sideColors } from './compare.mjs';
 import { colorOf, EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, factsOf, GUTTER, indentOf, nameOf, nameText, ROW } from './rows.mjs';
@@ -184,7 +184,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
 
   function tellFiles() {
     const own = hinted ? filesOf(hinted) : files.slice(pointed, pointed + 1); // none for -1
-    onFiles({ picked: selection.paths(), pointed: own.map(({ path }) => path) });
+    onFiles({ picked: selection.paths(), pointed: own.map(({ path }) => path), isLocked: selection.isLocked() });
   }
 
   // Files changed by the version that is pointed at have the second square lit, too, and so do those of a type.
@@ -200,7 +200,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     marked.show({ picked: placesOf(({ path }) => selection.has(path)), pointed: placesOf(isTouched) });
   }
 
-  // ---- Picking files with a click; they stay picked in the other view, scale and version.
+  // ---- Picking files: a click adds them, with Ctrl it takes them away. They stay picked in the other view, scale
+  // and version.
 
   let last = null; // path of the file that was clicked or reached with keys last
   let range = null; // the files picked with Shift and arrows, see stretch()
@@ -211,9 +212,10 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     const hadFocus = selection.element.contains(document.activeElement);
     showSelection();
     if (hadFocus) list.focus({ preventScroll: true }); // the field is gone
-  }, (path) => showInTheMiddle(files.findIndex((file) => file.path === path)));
+  }, (path) => showInTheMiddle(files.findIndex((file) => file.path === path)), () => showSelection());
 
   function showSelection() {
+    list.classList.toggle('locked', selection.isLocked());
     files.forEach((file, index) => {
       const isPicked = selection.has(file.path);
       rows[index].classList.toggle('picked', isPicked);
@@ -234,15 +236,22 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     range = null;
   }
 
-  function pick(index) {
-    if (index < 0) return;
-    last = files[index].path;
+  // `reached` is the path to go on from with Shift and arrows, if there is one.
+  function change(paths, isAdding, reached = null) {
+    last = reached;
     range = null;
-    selection.toggle(last);
-    showSelection();
+    if (selection.isLocked()) return;
+    const picked = new Set(selection.paths());
+    selection.replace(isAdding ? picked.union(new Set(paths)) : picked.difference(new Set(paths)), reached);
+    if (shown) showSelection();
   }
 
-  // ---- Types of files, in the legend: pointing at one lights its files, a click picks them all or puts them back.
+  function pick(index, isAdding) {
+    if (index >= 0) change([files[index].path], isAdding, files[index].path);
+  }
+
+  // ---- Types of files, in the legend: pointing at one lights its files, a click picks them all, with Ctrl it puts
+  // them back.
 
   const filesOf = (type) => files.filter((file) => isOf(type, file));
 
@@ -255,28 +264,20 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     tellFiles();
   }
 
-  function pickType(type) {
-    const paths = filesOf(type).map(({ path }) => path);
-    if (!paths.length) return;
-    const others = new Set(selection.paths()).difference(new Set(paths));
-    last = null;
-    range = null;
-    selection.replace(paths.every(selection.has) ? others : [...others, ...paths], null);
-    showSelection();
-  }
-
   function showTypes() {
     for (const type of types) {
       const own = filesOf(type);
       type.button.setAttribute('aria-pressed', String(own.length > 0 && own.every(({ path }) => selection.has(path))));
-      type.button.setAttribute('aria-disabled', String(!own.length));
+      type.button.setAttribute('aria-disabled', String(selection.isLocked() || !own.length));
     }
   }
 
   function createType(color, name) {
     const type = { color, name };
     const leave = () => { if (hinted === type) hint(null); }; // the focus may leave one when the pointer is at another
-    type.button = button('', () => pickType(type), {
+    const pickAll = (isAdding) => change(filesOf(type).map(({ path }) => path), isAdding);
+    type.button = button('', (event) => pickAll(!isRemoving(event)), {
+      onkeydown: (event) => { if (event.key === 'Enter' && isRemoving(event)) pickAll(false); }, // no click comes then
       onpointerenter: () => hint(type),
       onpointerleave: leave,
       onfocus: () => { if (type.button.matches(':focus-visible')) hint(type); },
@@ -287,22 +288,25 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     return type;
   }
 
-  // Shift and arrows pick all files from the one where it began to the one that is reached. Those that are left again
-  // on the way back are as they were before.
-  function stretch(steps, isJump) {
+  // Shift and arrows pick all files from the one where it began to the one that is reached, with Ctrl they put them
+  // back. Those that are left again on the way back are as they were before.
+  function stretch(steps, isJump, isAdding) {
+    if (range?.isAdding !== isAdding) range = null;
     if (!range) {
       // A pointer that rests on another file does not count, as long as there is a better place to begin.
       const known = byKeys && pointed >= 0 ? pointed : files.findIndex(({ path }) => path === last);
       const from = known >= 0 ? known : pointed;
-      range = { from: from < 0 ? firstInSight() : from, before: selection.paths() };
+      range = { from: from < 0 ? firstInSight() : from, before: new Set(selection.paths()), isAdding };
       range.to = from < 0 && !isJump ? range.from - steps : range.from;
     }
     range.to = Math.min(Math.max(range.to + steps, 0), files.length - 1);
     const { from, to, before } = range;
-    const paths = files.slice(Math.min(from, to), Math.max(from, to) + 1).map(({ path }) => path);
+    const paths = new Set(files.slice(Math.min(from, to), Math.max(from, to) + 1).map(({ path }) => path));
     last = files[to].path;
-    selection.replace([...before, ...paths], last);
-    showSelection();
+    if (!selection.isLocked()) {
+      selection.replace(isAdding ? before.union(paths) : before.difference(paths), last);
+      showSelection();
+    }
     pointAt(to);
     reveal(to);
   }
@@ -314,7 +318,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     if (isDragged(event) && !getSelection().isCollapsed) return; // a part of a name was marked, to be copied
     const { scrollTop } = list;
     const index = rows.indexOf(targetOf(event).closest('.file'));
-    pick(index);
+    pick(index, !isRemoving(event));
     // At the end of the list, a smaller field would move the rows down under the pointer. Until the pointer
     // leaves, its room stays empty instead.
     setSpare(0);
@@ -426,11 +430,11 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   }
 
   list.addEventListener('keydown', (event) => {
-    if (!files.length || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (!files.length || event.altKey) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       if (event.repeat || pointed < 0) return;
-      pick(pointed);
+      pick(pointed, !isRemoving(event));
       reveal(pointed); // the field may have covered it
       return;
     }
@@ -438,11 +442,11 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     const steps = {
       ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -files.length, End: files.length,
     };
-    if (!Object.hasOwn(steps, event.key)) return;
+    if (!Object.hasOwn(steps, event.key) || (isRemoving(event) && !event.shiftKey)) return;
     event.preventDefault();
     const isJump = event.key === 'Home' || event.key === 'End';
     if (event.shiftKey) {
-      stretch(steps[event.key], isJump);
+      stretch(steps[event.key], isJump, !isRemoving(event));
       return;
     }
     const target = pointed < 0 && !isJump ? firstInSight() : // the first arrow points at the top of what is seen
@@ -594,10 +598,14 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
       showTouched();
     },
 
-    // Files stay picked for as long as the place is the same: a repository, or groups of them.
+    // The same as a click on these files.
+    pick: (paths, isAdding) => change(paths, isAdding),
+
+    // Files stay picked for as long as the place is the same, a repository or groups of them, or while they are locked.
     setPlace(name) {
       if (name === selectedIn) return;
       selectedIn = name;
+      if (selection.isLocked()) return;
       selection.clear();
       last = null;
       range = null;
@@ -605,7 +613,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     },
 
     // The most popular extensions, from the first. Comes before the first list of files.
-    setExtensions(ranked) {
+    setExtensions(ranked) { // of the repositories that are shown
       extensions = ranked;
     },
 
