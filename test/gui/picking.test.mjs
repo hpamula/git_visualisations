@@ -1,10 +1,13 @@
 // What adds files to the picked ones, what takes them away, the lock that stops both, and the frame of the focus.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { eventually, openGarden, pickView, pointAtNothing, selectedShas, setUp, title, together, versions, waitForFiles } from './browser.mjs';
+import {
+  eventually, openGarden, openGroups, pickedLines, pickView, pointAtNothing, roleOf, selectedShas, setUp, title, together, touchedVersions, versions, waitForFiles,
+} from './browser.mjs';
 
 const shared = setUp();
 const CTRL = { modifiers: ['Control'] };
+const KEYS = ['Control', 'Meta']; // the second one is Command, on a Mac
 
 const file = (page, index) => page.locator('.file').nth(index);
 const type = (page, name) => page.locator('.legend button').getByText(name, { exact: true });
@@ -14,31 +17,17 @@ const times = (n, key) => Array(n).fill(key);
 const picked = (page) => page.locator('.files').evaluate((list) => (
   [...list.querySelectorAll('.file')].flatMap((row, index) => (row.classList.contains('picked') ? [index] : []))));
 // Paths of all picked files, also of those that are not in this version.
-const lines = (page) => page.locator('.selection textarea').evaluate((field) => (
-  field.value.split('\n').filter(Boolean).map((line) => line.split('  ')[0]).toSorted()));
+const lines = async (page) => (await pickedLines(page) ?? []).map((line) => line.replace(/^[+−~] /, '').split('  ')[0]).toSorted();
 const count = (page) => page.locator('.selection .facts > span').first().innerText();
-// The role of the palette that a text is written in.
-const roleOf = (locator) => locator.evaluate((element) => {
-  const { color } = getComputedStyle(element);
-  const probe = document.createElement('i');
-  document.body.append(probe);
-  const found = ['accent', 'current', 'fg', 'muted'].find((role) => {
-    probe.style.color = `var(--${role})`;
-    return getComputedStyle(probe).color === color;
-  });
-  probe.remove();
-  return found;
-});
-
-// Versions of the garden by what they did, see mock-server.mjs.
-async function versionOf(page, mock, subject) {
-  const { sha } = mock.repos.get('garden').commits.find((commit) => commit.subject.startsWith(subject));
+// Versions of a small repository by what they did, see mock-server.mjs.
+async function versionOf(page, mock, subject, repo = 'garden') {
+  const { sha } = mock.repos.get(repo).commits.find((commit) => commit.subject.startsWith(subject));
   return { sha, row: page.locator(`.version[data-sha="${sha}"]`) };
 }
 const CHANGED = ['grows.txt', 'old.txt', 'rewritten.txt', 'shrinks.txt', 'src/new.mjs']; // by the second version
 
 together('picking files', () => {
-  for (const view of ['bars', 'names']) test(`a click adds a file, with Ctrl it takes it away: ${view}`, async (t) => {
+  for (const view of ['bars', 'names']) for (const key of KEYS) test(`a click adds a file, with ${key} it takes it away: ${view}`, async (t) => {
     const { page, problems } = await openGarden(shared, t);
     await pickView(page, view);
     for (const index of [2, 5, 2]) await file(page, index).click();
@@ -46,14 +35,14 @@ together('picking files', () => {
     if (view === 'names') {
       assert.deepEqual([await roleOf(file(page, 2).locator('.base')), await roleOf(file(page, 3).locator('.base'))], ['current', 'accent']);
     }
-    await file(page, 3).click(CTRL);
+    await file(page, 3).click({ modifiers: [key] });
     assert.deepEqual(await picked(page), [2, 5]);
-    await file(page, 2).click(CTRL);
+    await file(page, 2).click({ modifiers: [key] });
     assert.deepEqual(await picked(page), [5]);
     assert.deepEqual(problems, []);
   });
 
-  test('the same with keys: Enter and space add, with Ctrl they take away', async (t) => {
+  for (const key of KEYS) test(`the same with keys: Enter and space add, with ${key} they take away`, async (t) => {
     const { page } = await openGarden(shared, t);
     await page.locator('.files').focus();
     await file(page, 4).hover();
@@ -61,45 +50,47 @@ together('picking files', () => {
     assert.deepEqual(await picked(page), [4]);
     await press(page, 'ArrowDown', ' ');
     assert.deepEqual(await picked(page), [4, 5]);
-    await press(page, 'Control+Enter', 'ArrowUp', 'Control+ ');
+    await press(page, `${key}+Enter`, 'ArrowUp', `${key}+ `);
     assert.deepEqual(await picked(page), []);
   });
 
-  test('Ctrl, Shift and arrows take files away, and put back those that are left again', async (t) => {
+  for (const key of KEYS) test(`${key}, Shift and arrows take files away, and put back those that are left again`, async (t) => {
     const { page } = await openGarden(shared, t);
     await file(page, 2).click();
     await press(page, ...times(6, 'Shift+ArrowDown'));
     assert.deepEqual(await picked(page), [2, 3, 4, 5, 6, 7, 8]);
-    await press(page, ...times(3, 'Control+Shift+ArrowUp'));
+    await press(page, ...times(3, `${key}+Shift+ArrowUp`));
     assert.deepEqual(await picked(page), [2, 3, 4], 'from the file that was reached');
-    await press(page, 'Control+Shift+ArrowDown');
+    await press(page, `${key}+Shift+ArrowDown`);
     assert.deepEqual(await picked(page), [2, 3, 4, 5]);
     await press(page, 'Shift+ArrowDown');
     assert.deepEqual(await picked(page), [2, 3, 4, 5, 6, 7], 'without Ctrl they add again, from the same place');
-    await press(page, 'Control+Shift+Home');
+    await press(page, `${key}+Shift+Home`);
     assert.deepEqual(await picked(page), []);
   });
 
-  test('a click on a type adds its files, with Ctrl it takes them away', async (t) => {
-    const { page } = await openGarden(shared, t);
+  for (const [view, key] of [['bars', 'Control'], ['names', 'Meta']]) test(`a click on a type adds its files, with ${key} it takes them away: ${view}`, async (t) => {
+    const { page } = await openGarden(shared, t, { view });
     await type(page, '.txt').click();
     const all = await picked(page);
     assert.ok(all.length > 2);
     assert.equal(await roleOf(type(page, '.txt')), 'current', 'another click changes nothing');
     await type(page, '.txt').click();
     assert.deepEqual(await picked(page), all);
-    await file(page, all[1]).click(CTRL);
+    await file(page, all[1]).click({ modifiers: [key] });
     assert.equal(await roleOf(type(page, '.txt')), 'accent');
-    await type(page, '.txt').click(CTRL);
+    await type(page, '.txt').click({ modifiers: [key] });
     assert.deepEqual(await picked(page), []);
     await type(page, '.mjs').focus();
-    await press(page, 'Enter');
-    assert.ok((await picked(page)).length > 0);
-    await press(page, 'Control+Enter');
-    assert.deepEqual(await picked(page), []);
+    for (const own of ['Enter', ' ']) {
+      await press(page, own);
+      assert.equal((await picked(page)).length, 3, `${own} adds`);
+      await press(page, `${key}+${own}`);
+      assert.deepEqual(await picked(page), [], `${key} + ${own} takes away`);
+    }
   });
 
-  test('a click on a version shows it and adds the files that it changed, with Ctrl it only takes them away', async (t) => {
+  for (const key of KEYS) test(`a click on a version shows it and adds the files that it changed, with ${key} it only takes them away`, async (t) => {
     const { page, mock, problems } = await openGarden(shared, t);
     const second = await versionOf(page, mock, 'Zmień');
     const first = await versionOf(page, mock, 'Start');
@@ -109,7 +100,7 @@ together('picking files', () => {
     assert.match(await page.locator('.selection textarea').inputValue(), /old\.txt {2}nie ma w tej wersji/);
     await eventually(() => second.row.evaluate((row) => row.classList.contains('idle')), true, 'another click changes nothing');
 
-    await first.row.click(CTRL);
+    await first.row.click({ modifiers: [key] });
     assert.deepEqual(await selectedShas(page), [second.sha], 'the version stays');
     assert.deepEqual(await lines(page), ['src/new.mjs'], 'the first version added all the others');
     assert.equal(await second.row.evaluate((row) => row.classList.contains('idle')), false);
@@ -117,18 +108,29 @@ together('picking files', () => {
     await second.row.focus();
     await press(page, 'Enter');
     assert.deepEqual(await lines(page), CHANGED);
-    await press(page, 'Control+Enter');
+    await press(page, `${key}+Enter`);
     assert.equal(await count(page), 'zaznaczone: 0');
     assert.deepEqual(problems, []);
   });
 
-  test('comparing versions picks no files', async (t) => {
+  test('comparing versions picks no files, in whichever way they are chosen', async (t) => {
     const { page, mock } = await openGarden(shared, t);
-    const { sha, row } = await versionOf(page, mock, 'Start');
-    await row.click({ modifiers: ['Shift'] });
+    const [newest, side, second, first] = await Promise.all(['<b>Hostile', 'Try', 'Zmień', 'Start'].map((subject) => versionOf(page, mock, subject)));
+    const chosen = async (...some) => {
+      assert.deepEqual(await selectedShas(page), some.map(({ sha }) => sha));
+      assert.equal(await count(page), 'zaznaczone: 0');
+    };
+    await first.row.click({ modifiers: ['Shift'] });
     await waitForFiles(page, '→');
-    assert.ok((await selectedShas(page)).includes(sha));
-    assert.equal(await count(page), 'zaznaczone: 0');
+    await chosen(newest, first);
+    await second.row.locator('.check').click();
+    await chosen(second, first);
+    await press(page, ' ');
+    await chosen(first);
+    await press(page, 'Shift+ArrowUp');
+    await chosen(side, second);
+    await press(page, 'Shift+ArrowDown');
+    await chosen(second);
   });
 
   test('files of a version are added also when the history comes later', async (t) => {
@@ -136,6 +138,67 @@ together('picking files', () => {
     const { row } = await versionOf(page, mock, 'Zmień');
     await row.click();
     await eventually(() => lines(page), CHANGED);
+  });
+});
+
+together('picking while groups are compared', () => {
+  const openRepo = (page, name) => page.locator('.repo button').getByText(name, { exact: true }).click();
+
+  test('a click on a version changes it in its group and adds its files, with Ctrl it takes them away, with Shift it adds none', async (t) => {
+    const { page, mock, problems } = await openGroups(shared, t);
+    const second = await versionOf(page, mock, 'Zmień');
+    const address = () => page.evaluate(() => location.hash);
+    await second.row.click();
+    await eventually(() => lines(page), CHANGED);
+    await waitForFiles(page, 'porównanie grup repo');
+    assert.deepEqual([await selectedShas(page), await address()], [[second.sha], `#repo=garden&v=${second.sha}&g1=garden@${second.sha}&g2=meadow`]);
+    assert.deepEqual(await pickedLines(page), ['~ grows.txt  4.0 KB → 60 B', '− rewritten.txt  2.0 KB', '− shrinks.txt  1.0 KB', '− src/new.mjs  5.9 KB',
+      'old.txt  nie ma w tej wersji']);
+    assert.deepEqual(await touchedVersions(page), [2, 3]);
+
+    // The other member has versions of its own, and a file of the same name is the same line.
+    await openRepo(page, 'meadow');
+    const [mow, rake] = await Promise.all(['Mow', 'Rake'].map((subject) => versionOf(page, mock, subject, 'meadow')));
+    await rake.row.waitFor();
+    await eventually(() => touchedVersions(page), [0, 1]);
+    assert.deepEqual(await lines(page), CHANGED);
+    await mow.row.click(CTRL);
+    assert.deepEqual([await selectedShas(page), await lines(page)], [[rake.sha], CHANGED.filter((path) => path !== 'grows.txt')]);
+    await rake.row.click();
+    assert.deepEqual(await lines(page), [...CHANGED, 'rake.css'].toSorted());
+    await mow.row.click({ modifiers: ['Shift'] });
+    await waitForFiles(page, 'porównanie grup repo');
+    assert.deepEqual([await selectedShas(page), await lines(page)], [[mow.sha], [...CHANGED, 'rake.css'].toSorted()]);
+    assert.deepEqual(problems, []);
+  });
+
+  test('locked files stay when a version, the groups and the repository change, until the next place after the lock', async (t) => {
+    const { page, mock, problems } = await openGroups(shared, t);
+    const [second, first] = await Promise.all(['Zmień', 'Start'].map((subject) => versionOf(page, mock, subject)));
+    await second.row.click();
+    await eventually(() => lines(page), CHANGED);
+    await lock(page, 'tak').click();
+    const steps = {
+      'another version': [() => first.row.click(), 'porównanie grup repo'],
+      'files of a version taken away': [() => second.row.click(CTRL), 'porównanie grup repo'],
+      'a group without its only member': [() => page.getByRole('button', { name: 'meadow, grupa 2' }).click(), 'Start'],
+      'another member': [() => page.getByRole('button', { name: 'landscape, grupa 2' }).click(), 'porównanie grup repo'],
+      'another repository': [() => openRepo(page, 'meadow'), 'Rake'],
+    };
+    for (const [name, [act, shown]] of Object.entries(steps)) {
+      await act();
+      await waitForFiles(page, shown);
+      assert.deepEqual(await lines(page), CHANGED, name);
+    }
+    assert.deepEqual(await pickedLines(page), ['grows.txt  60 B', ...CHANGED.slice(1).map((path) => `${path}  nie ma w tej wersji`)]);
+    await lock(page, 'nie').click();
+    assert.deepEqual(await lines(page), CHANGED, 'they belong to this repository now');
+    await file(page, 0).click(CTRL);
+    assert.equal((await lines(page)).length, 4);
+    await openRepo(page, 'garden');
+    await waitForFiles(page, 'Hostile');
+    assert.equal(await count(page), 'zaznaczone: 0');
+    assert.deepEqual(problems, []);
   });
 });
 

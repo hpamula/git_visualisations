@@ -1,7 +1,9 @@
 // The types of files in the legend of one version: pointing at one lights its files, a click picks them all.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { eventually, openGarden, openGardenComparison, pickView, pointAtNothing, setUp, together, versions, waitForFiles } from './browser.mjs';
+import {
+  eventually, openGarden, openGardenComparison, openGroups, pickOption, pickView, pointAtNothing, roleOf, setUp, together, versions, waitForFiles,
+} from './browser.mjs';
 
 const shared = setUp();
 const TYPES = ['txt', 'mjs', 'css', 'html', 'json']; // as the mock server ranks them
@@ -12,6 +14,12 @@ const typeOf = (path) => {
   return TYPES.includes(extension) ? `.${extension}` : 'pozostałe';
 };
 const indexesOf = (files, name) => files.flatMap(({ path }, index) => (typeOf(path) === name ? [index] : []));
+
+// The frame around a type, next to the colour of its sample; null when there is none.
+const frameOf = (locator) => locator.evaluate((button) => {
+  const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(button);
+  return outlineStyle === 'none' ? null : [`${outlineStyle} ${outlineWidth}`, outlineColor === getComputedStyle(button.querySelector('.part')).backgroundColor];
+});
 
 const state = (page) => page.evaluate(() => {
   const isLit = (element) => getComputedStyle(element, '::after').display !== 'none';
@@ -55,6 +63,30 @@ together('types of files in the legend', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('with descriptions, names follow what is picked, also in another order', async (t) => {
+    const { page, files, problems } = await openGarden(shared, t, { view: 'names' });
+    const pinkNames = async () => (await Promise.all((await page.locator('.file .base').all()).map(roleOf)))
+      .flatMap((role, index) => (role === 'current' ? [index] : []));
+    const own = indexesOf(files, '.mjs');
+    await type(page, '.mjs').click();
+    assert.deepEqual([(await state(page)).picked, await pinkNames()], [own, own]);
+    assert.deepEqual([await frameOf(type(page, '.mjs')), await frameOf(type(page, '.txt'))], [['solid 2px', true], null]);
+
+    // One of them is taken away: the type is not whole any more, and has a click to be completed with.
+    await page.locator('.file').nth(own[0]).click({ modifiers: ['Control'] });
+    assert.deepEqual([await pinkNames(), await frameOf(type(page, '.mjs')), await roleOf(type(page, '.mjs'))], [own.slice(1), null, 'accent']);
+    await pickOption(page, 'największe');
+    const { picked } = await state(page);
+    assert.equal(picked.length, own.length - 1);
+    assert.deepEqual(await pinkNames(), picked);
+    await type(page, '.mjs').click();
+    assert.equal((await state(page)).picked.length, own.length);
+    assert.deepEqual(await pinkNames(), (await state(page)).picked);
+    await type(page, '.mjs').click({ modifiers: ['Control'] });
+    assert.deepEqual([(await state(page)).picked, await pinkNames(), await frameOf(type(page, '.mjs'))], [[], [], null]);
+    assert.deepEqual(problems, []);
+  });
+
   test('types add up, together with single files, and one after another keeps its light', async (t) => {
     const { page, files } = await openGarden(shared, t);
     const [texts, others] = ['.txt', 'pozostałe'].map((name) => indexesOf(files, name));
@@ -88,14 +120,7 @@ together('types of files in the legend', () => {
     const { files } = repo.files(repo.commits[0].sha);
     const missing = TYPES.map((name) => `.${name}`).find((name) => !indexesOf(files, name).length);
     assert.ok(missing);
-    const colour = (name) => type(page, name).evaluate((button) => {
-      const { color } = getComputedStyle(button);
-      const probe = document.createElement('i');
-      document.body.append(probe);
-      const found = ['accent', 'current'].find((role) => { probe.style.color = `var(--${role})`; return getComputedStyle(probe).color === color; });
-      probe.remove();
-      return found;
-    });
+    const colour = (name) => roleOf(type(page, name));
     assert.deepEqual([await colour(missing), await colour('.txt')], ['current', 'accent']);
     await type(page, missing).click({ force: true }); // Playwright waits for a button that says it does nothing
     const { picked, lit } = await state(page);
@@ -124,8 +149,10 @@ together('types of files in the legend', () => {
     const { picked, lit } = await state(page);
     assert.ok(picked.length > 0);
     assert.deepEqual(lit, []);
-    const { page: compared } = await openGardenComparison(shared, t);
-    assert.equal(await compared.locator('.legend button').count(), 0);
-    assert.equal(await compared.locator('.legend > span').count(), 3);
+    for (const open of [openGardenComparison, openGroups]) {
+      const { page: compared } = await open(shared, t);
+      assert.equal(await compared.locator('.legend button').count(), 0);
+      assert.equal(await compared.locator('.legend > span').count(), 3);
+    }
   });
 });

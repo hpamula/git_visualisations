@@ -1,7 +1,9 @@
 // Shift and arrows: in the list of files they pick a row of them, in the list of versions they compare its two ends.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { eventually, openGarden, pickView, pointAtNothing, selectedShas, setUp, together, versions, waitForFiles } from './browser.mjs';
+import {
+  eventually, openGarden, openGardenComparison, openGroups, pickedLines, pickView, pointAtNothing, selectedShas, setUp, together, versions, waitForFiles,
+} from './browser.mjs';
 
 const shared = setUp();
 
@@ -79,6 +81,42 @@ together('Shift and arrows in the list of files', () => {
     assert.deepEqual((await state(page)).picked, [0, 1], 'the first arrow points at the top of what is seen');
   });
 
+  test('by whole screens, and with Ctrl or Command back again', async (t) => {
+    const { page } = await shared.open(t);
+    await waitForFiles(page, '');
+    const upTo = (end) => Array.from({ length: end + 1 }, (_, index) => index);
+    await page.locator('.file').nth(0).click();
+    await press(page, ['Shift+PageDown']);
+    const { picked, at: screen } = await state(page);
+    assert.ok(screen > 50, `${screen}`);
+    assert.deepEqual(picked, upTo(screen));
+    await press(page, ['Shift+PageDown', 'Shift+PageUp']);
+    assert.deepEqual(await state(page), { picked: upTo(screen), at: screen });
+    let last = screen;
+    for (const key of ['Control', 'Meta']) { // the field with picked files makes the screen lower
+      await press(page, [`${key}+Shift+PageUp`]);
+      const { picked: left, at } = await state(page);
+      assert.ok(at < last && (at === 0 || last - at > 50), `${key}: from ${last} to ${at}`);
+      assert.deepEqual(left, upTo(at - 1));
+      last = at;
+    }
+  });
+
+  for (const view of ['bars', 'names']) test(`also while versions or groups are compared: ${view}`, async (t) => {
+    for (const open of [openGardenComparison, openGroups]) {
+      const { page, problems } = await open(shared, t, { view });
+      await page.locator('.file').nth(1).click();
+      await press(page, down(3));
+      assert.deepEqual(await state(page), { picked: [1, 2, 3, 4], at: 4 });
+      await press(page, ['Control+Shift+ArrowUp']);
+      assert.deepEqual(await state(page), { picked: [1, 2], at: 3 });
+      await press(page, ['Control+Shift+ArrowDown']);
+      assert.deepEqual(await state(page), { picked: [1, 2, 3], at: 4 });
+      assert.equal(await lines(page), 3);
+      assert.deepEqual(problems, []);
+    }
+  });
+
   test('picked files have marks in the left half of the strip over the scrollbar', async (t) => {
     const { page } = await shared.open(t);
     await waitForFiles(page, '');
@@ -126,6 +164,22 @@ together('Shift and arrows in the list of versions', () => {
     // An arrow alone only moves.
     await press(page, ['ArrowDown', 'Enter', 'ArrowDown']);
     assert.equal((await selectedShas(page)).length, 1);
+    assert.deepEqual(problems, []);
+  });
+
+  test('while groups are compared, they show one version after another', async (t) => {
+    const { page, mock, problems } = await openGroups(shared, t);
+    const shas = mock.repos.get('garden').versions().versions.map(({ sha }) => sha);
+    const steps = await page.evaluate(() => history.length);
+    await versions(page).nth(0).focus();
+    for (const [key, index] of [['Shift+ArrowDown', 1], ['Shift+ArrowDown', 2], ['Shift+End', 3], ['Shift+ArrowUp', 2]]) {
+      await press(page, [key]);
+      assert.deepEqual(await selectedShas(page), [shas[index]], key);
+      await waitForFiles(page, 'porównanie grup repo');
+    }
+    assert.ok((await page.evaluate(() => location.hash)).endsWith(`&g1=garden@${shas[2]}&g2=meadow`));
+    assert.equal(await page.evaluate(() => history.length), steps + 1, 'one step back for the whole way');
+    assert.equal(await pickedLines(page), null, 'no files are picked');
     assert.deepEqual(problems, []);
   });
 });
