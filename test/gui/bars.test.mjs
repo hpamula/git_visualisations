@@ -388,17 +388,21 @@ together('bars', () => {
     await check(0);
     await page.mouse.move(x + 201, y);
     await check(20);
-    // The wheel gives the word back to the pointer, and so does a click; leaving clears the line at once.
+    // The wheel gives the word back to the pointer, and so does a click.
     await page.keyboard.press('ArrowDown');
     await check(21);
     await page.mouse.wheel(0, 10 * step);
     await page.waitForFunction((label) => document.getElementById('pointed')?.ariaLabel.startsWith(label), files[30].path);
     await page.keyboard.press('ArrowDown');
     await check(31);
+    // While keys are used, the place of the focus is still seen when the pointer has left; after a click nothing is.
+    await pointAtNothing(page);
+    await check(31);
+    await page.mouse.move(x + 200, y);
+    await check(30);
     await page.mouse.down();
     await page.mouse.up();
     await check(30);
-    await page.keyboard.press('ArrowDown');
     await pointAtNothing(page);
     await leftAlone('the pointer has left');
 

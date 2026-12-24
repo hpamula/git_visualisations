@@ -564,7 +564,7 @@ together('groups and what is new', () => {
     assert.deepEqual(column(3), lines([10, muted], [4, bg]));
   });
 
-  test('what is painted: halves of a slot with a gap between them', { todo: 'their heights are not whole px, so they touch' }, async (t) => {
+  test('what is painted: halves of a slot with a gap between them', async (t) => {
     const column = await columnsOf(t);
     assert.deepEqual(column(0), lines([5, removed], [1, bg], [2, added], [1, bg], [2, ext1], [3, bg]));
   });

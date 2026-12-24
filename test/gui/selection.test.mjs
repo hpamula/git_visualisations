@@ -247,10 +247,11 @@ together('selection', () => {
     const paths = repo.files(repo.head).files.map((file) => file.path);
     const list = page.locator('.files');
     const pickedPaths = async () => (await lines(page))?.map((line) => line.replace(/ {2}[\d.]+ \S+$/, ''));
-    // Nothing is pointed at when the pointer has left the list.
-    await list.focus();
-    await page.mouse.move((await rowPlace(page, 9)).x + 200, (await rowPlace(page, 9)).y);
+    // Clicks leave the focus in the list, but nothing is pointed at when the pointer has left.
+    const place = await rowPlace(page, 9);
+    for (let i = 0; i < 2; i += 1) await page.mouse.click(place.x + 200, place.y);
     await pointAtNothing(page);
+    assert.ok(await list.evaluate((element) => element === document.activeElement));
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     await check(page, [], null);
@@ -321,7 +322,7 @@ together('selection', () => {
     assert.equal((await picked(page)).length, 1);
   });
 
-  test('coming back from the field with keys shows where the focus is', { todo: 'no file is pointed at then, so nothing shows it' }, async (t) => {
+  test('coming back from the field with keys shows where the focus is', async (t) => {
     const { page } = await openGarden(shared, t);
     const hasPlace = async () => [await page.evaluate(() => document.activeElement.classList[0]), await page.locator('#pointed').count()];
     await page.locator('.files').focus();

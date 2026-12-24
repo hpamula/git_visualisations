@@ -418,7 +418,6 @@ together('the colours of what can be clicked', () => {
     'picked files, one of them from the shown version': { go: (page) => pick(page, 0, 2), pink: ['orchard', ...usual] },
     'picked files with descriptions': { options: { view: 'names' }, go: (page) => pick(page, 1, 2), pink: ['orchard', newest[0], ...named] },
     'scrolled lists, and files that were just copied': {
-      todo: 'the option that is already chosen draws the list again: it goes to its top, and the remark about copying goes away',
       address: '#repo=forest',
       go: async (page) => {
         await pick(page, 1, 2);
@@ -476,7 +475,7 @@ together('the colours of what can be clicked', () => {
       pink: ['ciemny', 'wejdź'],
     },
   };
-  for (const [name, { address = orchard, options, prepare, go, isRefreshing, pink, todo }] of Object.entries(states)) test(name, { todo }, async (t) => {
+  for (const [name, { address = orchard, options, prepare, go, isRefreshing, pink }] of Object.entries(states)) test(name, async (t) => {
     // With a refresh that never ends the page has to be told so before it is opened.
     const { page, problems } = await shared.open(t, { address: prepare ? '#repo=meadow' : address, prepare: addRepos, ...options });
     if (prepare) {
