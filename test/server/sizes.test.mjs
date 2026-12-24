@@ -4,7 +4,7 @@ import { readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { addCommit, gitIn, makeHistory, makeRepo, SUBMODULE } from '../support/make-repo.mjs';
-import { send, startServer, tempDir } from './helpers.mjs';
+import { clone, send, startServer, tempDir } from './helpers.mjs';
 import { DEMO, getJson, missingBlobs, missingIn, refresh, setUp, shasOf } from './remote.mjs';
 
 const LIBRARY = '1234567890123456789012345678901234567890';
@@ -60,10 +60,10 @@ async function check(server, source, target = source) {
   return new Map(sizes.map(({ sha, size }) => [sha, size]));
 }
 
-async function serveHistory(t, { makeClone = (source) => source } = {}) {
+async function serveHistory(t, { history = HISTORY, makeClone = (source) => source } = {}) {
   const dir = tempDir(t);
   const source = join(dir, 'source');
-  const commits = makeHistory(source, HISTORY);
+  const commits = makeHistory(source, history);
   const target = makeClone(source, join(dir, 'clone'));
   return { source, target, commits, server: await startServer(t, { repos: [{ name: 'demo', path: target }] }) };
 }
@@ -180,6 +180,24 @@ describe('sizes of versions', { concurrency: 4 }, () => {
     assert.ok(![...all.values()].includes(null));
     assert.deepEqual(await check(await start(), source, target), all, 'the same after a restart');
     assert.equal(remote.connections(), connections);
+  });
+
+  test('a clone without file contents: submodules are left out without reading their settings', async (t) => {
+    const { source, target, commits, server } = await serveHistory(t, {
+      history: [
+        { name: 'start', files: [['a.txt', 'aaaa\n']] },
+        { name: 'submodule', parents: ['start'], files: [
+          ['.gitmodules', '[submodule "lib"]\n\tpath = lib\n\turl = ../lib\n'], ['lib', LIBRARY, SUBMODULE],
+        ] },
+        { name: 'last', parents: ['submodule'], files: [['a.txt', 'aaaa\nbbbb\n']] },
+      ],
+      makeClone: (from, to) => clone(from, to, { partial: true }),
+    });
+    const missing = missingBlobs(target);
+    assert.deepEqual([...(await check(server, source, target)).values()], [null, null, null]);
+    assert.deepEqual(missingBlobs(target), missing, 'nothing was fetched');
+    await getJson(server, `/files/${commits.submodule}`);
+    assert.equal((await check(server, source, target)).get(commits.submodule), sumOf(source, commits.submodule));
   });
 
   test('a clone without file contents and without its remote still answers', async (t) => {

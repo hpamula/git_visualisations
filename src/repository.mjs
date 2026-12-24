@@ -118,7 +118,9 @@ class Repository {
       const { firstParents } = history;
       const pairs = [...firstParents].map(([sha, parent]) => (parent ? `${sha} ${parent}\n` : `${sha}\n`)).join('');
       const [differences, objects] = await Promise.all([
-        this.#git(['diff-tree', '--stdin', '-r', '--root', '--raw', '--no-abbrev', '--no-renames'], { input: pairs }),
+        // Submodules have no size, and for their settings git would read a file that a clone may lack.
+        this.#git(['diff-tree', '--stdin', '-r', '--root', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=all'],
+          { input: pairs }),
         this.#git(['cat-file', '--batch-all-objects', '--unordered', '--buffer',
           '--batch-check=%(objecttype) %(objectname) %(objectsize)']),
       ]);
