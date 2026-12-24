@@ -322,7 +322,6 @@ input[type='range']::-moz-range-thumb {
 
 /* Bars alone, in rows as high as those of files. */
 .versions[data-view='bars'] .version {
-  contain-intrinsic-height: 5px;
   height: 6px;
   padding: 0 8px 1px 34px;
 }
@@ -693,9 +692,11 @@ header {
   margin-top: 2px;
 }
 
-/* The row that is pointed at, and those that are picked. The line at the start shows also a file that has no bar. */
+/* The row that is pointed at, and those that are picked. The line at the start shows also a file or a version that has
+   no bar. */
 #pointed::before,
-.bars .picked::before {
+.bars .picked::before,
+.version.aimed .total::before {
   content: '';
   flex: none;
   width: 1px;

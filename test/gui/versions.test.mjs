@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, pickOption, pointAtNothing, rowPlace, SCALES, selectedShas, setUp, subjectOf, together, versions, waitForFiles,
+  openGarden, pickOption, pointAtNothing, readPixels, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES, together, versions,
+  waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -512,6 +513,39 @@ together('bars of versions', () => {
     const [list, note, settings] = await page.evaluate(() => ['.versions', '.note', '.settings']
       .map((name) => document.querySelector(name).getBoundingClientRect().toJSON()));
     assert.ok(list.height >= 80 && note.top >= list.bottom && settings.bottom <= 500);
+  });
+
+  for (const theme of THEMES) test(`a version without a bar is marked when it is pointed at: ${theme}`, async (t) => {
+    const { page } = await shared.open(t, {
+      theme,
+      address: '#repo=meadow',
+      prepare: (server) => {
+        server.failRefresh = true;
+        const repo = server.repos.get('meadow');
+        repo.commit('Nothing', {});
+        repo.commit('Unknown', { 'a.bin': 1 }, { unknown: ['a.bin'] });
+        repo.commit('Known', { 'a.bin': 5000 });
+      },
+    });
+    await waitForFiles(page, 'Known');
+    await barsAreThere(page);
+    const fg = theme === 'dark' ? 0xe8e8e8 : 0x1a1a1a;
+    const marks = async (index) => { // the pixels at the place where bars begin
+      const { x, y } = await versions(page).nth(index).boundingBox();
+      return [...(await readPixels(page, { x: x + 33, y, width: 3, height: 5 })).pixels].map((pixel) => pixel === fg);
+    };
+    const line = Array(5).fill([false, true, false]).flat();
+    for (const index of [1, 2]) {
+      await pointAtNothing(page);
+      assert.deepEqual(await marks(index), Array(15).fill(false));
+      await versions(page).nth(index).hover();
+      assert.deepEqual(await marks(index), line, `version ${index}, mouse`);
+      await pointAtNothing(page);
+      await versions(page).nth(index - 1).focus();
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await marks(index), line, `version ${index}, keyboard`);
+      await page.evaluate(() => document.activeElement.blur());
+    }
   });
 
   test('without any known size there are no bars, and everything else works', async (t) => {
