@@ -21,7 +21,7 @@ function rememberedChoice(name, caption, options, onPick) {
     try {
       localStorage.setItem(key, picked);
     } catch { /* works without storage, only not remembered */ }
-    onPick(value);
+    onPick();
   });
   element.prepend(el('span', {}, `${caption}:`));
   set(picked);
@@ -34,8 +34,8 @@ function totalSize(files, side) {
   return { bytes: sizes.reduce((sum, size) => sum + size, 0), isComplete: !sizes.includes(null) };
 }
 
-// `onScale` is told about every change of the scale.
-export function createView(element, onScale) {
+// `onDisplay` is told about every change of the view and the scale.
+export function createView(element, onDisplay) {
   let shown = null; // { files, comparison } on the screen
   let files = []; // those of them that are in the list
   let rows = []; // their elements
@@ -59,20 +59,23 @@ export function createView(element, onScale) {
     const row = list.scrollTop / ROW[list.dataset.view];
     showFiles();
     list.scrollTop = row * ROW[list.dataset.view]; // the same files stay in sight
+    onDisplay(display());
   });
   const orderChoice = rememberedChoice('order', strings.order, strings.orders, () => {
     showFiles();
     toTop();
   });
-  const scaleChoice = rememberedChoice('scale', strings.scale, strings.scales, (value) => {
+  const scaleChoice = rememberedChoice('scale', strings.scale, strings.scales, () => {
     showFiles();
-    onScale(value);
+    onDisplay(display());
   });
+  const display = () => ({ view: viewChoice.value(), scale: scaleChoice.value() });
   const options = el('div', { class: 'options' },
     scopeChoice.element, viewChoice.element, orderChoice.element, scaleChoice.element);
   const facts = el('div', { class: 'facts' });
   const largestText = el('span');
   const empty = el('span');
+  const unknownText = el('span');
   const legend = el('div', { class: 'legend' });
   const pointedName = el('div');
   const room = el('div', { class: 'room' });
@@ -84,12 +87,18 @@ export function createView(element, onScale) {
     pointedLine);
   const list = el('div', { class: 'files', tabindex: '0' });
 
+  function showName(version = null) {
+    const file = files[pointed];
+    pointedName.replaceChildren(...(version ? [version.subject, el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
+      : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${sizeText(file)}`)] : []));
+  }
+
   // Shows the name of a file in the header and marks its bar; -1 for none.
   function point(index) {
     if (index === pointed) return;
     rows[pointed]?.removeAttribute('id');
     pointed = index;
-    pointedName.replaceChildren(...(index < 0 ? [] : [...nameOf(files[index]), el('span', { class: 'size' }, `  ${sizeText(files[index])}`)]));
+    showName();
     list.removeAttribute('aria-activedescendant');
     if (index < 0) return;
     rows[index].id = 'pointed';
@@ -140,6 +149,8 @@ export function createView(element, onScale) {
     const value = (size) => scales[scaleChoice.value()](size, max);
     scopeChoice.set(scope);
     largestText.textContent = max === null ? '' : strings.largest(max);
+    const unknown = files.filter((file) => !parts(file)).length;
+    unknownText.textContent = unknown ? strings.unknownSizes(unknown) : '';
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
 
     list.className = `files ${view}`;
@@ -218,7 +229,7 @@ export function createView(element, onScale) {
     shown = { files: allFiles, comparison };
     what.className = comparison ? 'what pair' : 'what';
     what.replaceChildren(...title);
-    facts.replaceChildren(...details, largestText, empty, legend);
+    facts.replaceChildren(...details, largestText, unknownText, empty, legend);
     options.hidden = false;
     scopeChoice.element.hidden = !comparison;
     showFiles();
@@ -229,7 +240,10 @@ export function createView(element, onScale) {
   const layout = () => { if (!list.isConnected) element.replaceChildren(header, list, selection.element); };
 
   return {
-    scale: scaleChoice.value,
+    display,
+
+    // The name of the version whose bar is pointed at: { subject, details }; null for none.
+    showVersionName: showName,
 
     // The most popular extensions, from the first. Comes before the first list of files.
     setExtensions(ranked) {

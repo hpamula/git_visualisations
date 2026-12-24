@@ -11,7 +11,6 @@ import { createVersionList, pick } from './versions.mjs';
 const REFRESH_INTERVAL = 30_000; // ms, for refreshing without being asked
 const RETRY_INTERVAL = 10_000; // ms, for asking again about sizes that were not there yet
 const RETRIES = 3;
-const CHANGES_AT_ONCE = 20; // commits; their files may have to be fetched, so a few at a time
 const LATEST = 'latest'; // stands in the address for the tip of the default branch
 
 const state = {
@@ -30,7 +29,11 @@ const repoBox = el('div', { class: 'repos', role: 'group', 'aria-label': strings
 const refreshButton = button(strings.refresh, () => refresh({ asked: true }));
 const refreshStatus = el('span', { role: 'status' });
 const refreshRow = el('div', { class: 'refresh', hidden: '' }, refreshButton, refreshStatus);
-const versionList = createVersionList((sha, join) => select(pick(state.selected, sha, join)), () => loadChanges());
+const sizesNote = el('div', { class: 'note', hidden: '' });
+const versionList = createVersionList(
+  (sha, join) => select(pick(state.selected, sha, join)),
+  (version) => view.showVersionName(version),
+);
 const themes = choice(strings.theme, theme.names.map((name) => [name, strings.themes[name]]), theme.choose);
 const colors = createColors();
 const shortcuts = createShortcuts();
@@ -42,11 +45,11 @@ theme.onChange(() => themes.set(theme.current()));
 themes.set(theme.current());
 
 document.getElementById('panel').append(
-  repoBox, refreshRow, versionList.element, colors.body, shortcuts.body,
+  repoBox, refreshRow, sizesNote, versionList.element, colors.body, shortcuts.body,
   el('div', { class: 'settings' }, themes.element, shortcuts.toggle, colors.toggle));
 
-const view = createView(document.getElementById('view'), versionList.setScale);
-versionList.setScale(view.scale());
+const view = createView(document.getElementById('view'), versionList.setDisplay);
+versionList.setDisplay(view.display());
 
 // ---- Requests: a newer one of the same kind cancels the older, so a late answer never wins
 
@@ -105,12 +108,13 @@ function markRepo() {
 }
 
 async function openRepo(repo, selected, method = 'replaceState') {
-  cancel('versions', 'files', 'changes');
+  cancel('versions', 'files', 'sizes');
   Object.assign(state, { repo, versions: [], latest: null, selected, refreshedAt: null, notice: '' });
   document.title = `${visible(repo.name)} · git-visualisations`;
   markRepo();
   writeAddress(method);
   versionList.setVersions([]);
+  sizesNote.hidden = true;
   showRefreshStatus();
   shownKey = null;
   view.showMessage(strings.loading);
@@ -151,20 +155,21 @@ function applyVersions(data) {
 
   versionList.setVersions(state.versions);
   versionList.setSelected(state.selected, { reveal });
-  loadChanges();
+  loadSizes();
   showRefreshStatus();
   writeAddress('replaceState');
   showFiles();
 }
 
-// The bars of commits. They are only an addition, so without them nothing is reported.
-async function loadChanges() {
-  const { repo } = state;
-  const shas = versionList.unknown().slice(0, CHANGES_AT_ONCE);
-  if (!repo || !shas.length) return;
+// The bars of versions. They are only an addition: when they cannot be had, nothing is reported.
+async function loadSizes() {
+  const { id } = state.repo;
   try {
-    versionList.setChanges((await newest('changes', (signal) => api.changes(repo.id, shas, signal))).changes);
-    loadChanges();
+    const { sizes } = await newest('sizes', (signal) => api.sizes(id, signal));
+    versionList.setSizes(sizes);
+    const unknown = sizes.filter(({ size }) => size === null).length;
+    sizesNote.hidden = !unknown;
+    sizesNote.textContent = unknown ? strings.unknownVersions(unknown, sizes.length) : '';
   } catch (error) {
     onError(error, () => {});
   }
@@ -290,12 +295,13 @@ async function showFiles() {
 // ---- Start and password
 
 function askForPassword() {
-  cancel('versions', 'files', 'changes');
+  cancel('versions', 'files', 'sizes');
   refreshStarted.clear();
   refreshFailed.clear();
   state.repo = null;
   repoBox.replaceChildren();
   refreshRow.hidden = true;
+  sizesNote.hidden = true;
   versionList.setVersions([]);
   view.showLogin(async (password) => {
     try {

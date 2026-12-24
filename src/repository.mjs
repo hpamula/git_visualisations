@@ -3,10 +3,10 @@
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseChangedBlobs, parsePatches } from './changes.mjs';
 import { extensionShares } from './extensions.mjs';
 import { git, gitOrNull, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
+import { totalSizes } from './totals.mjs';
 import { compareTrees, parseTree, sortByPath } from './tree.mjs';
 
 const FETCH_TIMEOUT_MS = 300_000;
@@ -67,7 +67,7 @@ class Repository {
   #history = { fingerprint: null };
   #extensions = { sha: null, shares: new Map() };
   #sizes = new Map(); // blob id -> bytes
-  #changes = new Map(); // commit -> { added, removed } in bytes
+  #totals = { history: null }; // the last answer of versionSizes(), when nothing was missing in it
   #queue = Promise.resolve(); // everything that talks to the remote, one at a time
   #reads = new Set(); // file lists being prepared
   #refreshing = null;
@@ -109,27 +109,29 @@ class Repository {
   }
 
   /**
-   * How many bytes each version added and removed, compared with its first parent: so a merge counts
-   * with all that it brought. null instead of numbers when a file could not be fetched.
-   * The whole answer is null when a version is unknown.
+   * The size of every version: the sum of its files, null when some of them are not in the clone.
+   * Nothing is fetched for this.
    */
-  async changes(shas, signal) {
-    if (!(await this.#isKnown(shas))) return null;
-    const { firstParents } = await this.#loadHistory();
-    const pairs = new Map(shas.filter((sha) => !this.#changes.has(sha))
-      .map((sha) => [sha, [sha, firstParents.get(sha)].filter(Boolean)]));
-    if (pairs.size) {
-      const diff = (args) => this.#git(['diff-tree', '--stdin', '-r', '--root', '--no-ext-diff', '--no-textconv',
-        '--ignore-submodules=all', ...args], { input: [...pairs.values()].map((pair) => `${pair.join(' ')}\n`).join('') });
-      const blobs = parseChangedBlobs(await diff(['--raw', '--no-abbrev', '--no-renames']));
-      const files = [...blobs.values()].flatMap((ids) => [...ids].map((oid) => ({ oid, isBlob: true })));
-      await this.#loadSizes([...pairs.values()].flat(), files, signal);
-      for (const [sha, ids] of blobs) if (![...ids].every((oid) => this.#sizes.has(oid))) pairs.delete(sha);
-      const measured = parsePatches(await diff(['-p', '-U0', '--full-index', '-M']), (oid) => this.#sizes.get(oid));
-      // Git says nothing about a commit without changes.
-      for (const sha of pairs.keys()) this.#changes.set(sha, measured.get(sha) ?? { added: 0, removed: 0 });
+  async versionSizes() {
+    const history = await this.#loadHistory();
+    if (this.#totals.history !== history) {
+      const { firstParents } = history;
+      const pairs = [...firstParents].map(([sha, parent]) => (parent ? `${sha} ${parent}\n` : `${sha}\n`)).join('');
+      const [differences, objects] = await Promise.all([
+        this.#git(['diff-tree', '--stdin', '-r', '--root', '--raw', '--no-abbrev', '--no-renames'], { input: pairs }),
+        this.#git(['cat-file', '--batch-all-objects', '--unordered', '--buffer',
+          '--batch-check=%(objecttype) %(objectname) %(objectsize)']),
+      ]);
+      for (const line of lines(objects)) {
+        const [type, oid, size] = line.split(' ');
+        if (type === 'blob') this.#sizes.set(oid, Number(size));
+      }
+      const totals = totalSizes(differences, firstParents, this.#sizes);
+      const sizes = [...totals].map(([sha, size]) => ({ sha, size }));
+      if (sizes.some(({ size }) => size === null)) return { sizes };
+      this.#totals = { history, sizes };
     }
-    return { changes: shas.map((sha) => ({ sha, ...(this.#changes.get(sha) ?? { added: null, removed: null }) })) };
+    return { sizes: this.#totals.sizes };
   }
 
   /** Shares of extensions in the newest version of the default branch. Needs no file contents. */

@@ -20,8 +20,7 @@ export function formatDate(date) {
 export function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   const kilobytes = (bytes / 1024).toFixed(1);
-  const text = Number(kilobytes) < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return text.replace('.', ',');
+  return Number(kilobytes) < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }
 
 // The size of a file; in a comparison of a changed one, both sizes.
@@ -41,6 +40,8 @@ export const strings = {
   noVersions: 'to repo nie ma jeszcze żadnej wersji',
   tag: (name) => `tag ${name}`,
   branch: (name) => `gałąź ${name}`,
+  unknownSize: 'wielkość nieznana',
+  unknownVersions: (n, all) => `bez znanej wielkości: ${n} z ${all} wersji, w klonie nie ma treści części plików`,
   versionGone: 'wybranej wersji już nie ma',
 
   refresh: 'odśwież',
@@ -70,7 +71,7 @@ export const strings = {
 
   shortcuts: 'skróty',
   shortcutGroups: [
-    { name: 'pliki, widok pasków', keys: [
+    { name: 'pliki, w widoku pasków', keys: [
       ['↑ ↓', 'poprzedni, następny plik'],
       ['PgUp PgDn', 'o ekran w górę, w dół'],
       ['Home End', 'pierwszy, ostatni plik'],
@@ -100,7 +101,7 @@ export const strings = {
   // `isComplete` is false when the size of some file is unknown.
   repoSize: (sizes) => `całe repo: ${sizes.map(({ bytes, isComplete }) =>
     `${isComplete ? '' : 'co najmniej '}${formatSize(bytes)}`).join(' → ')}`,
-  change: ({ added, removed }) => `zmiana: +${formatSize(added)} −${formatSize(removed)}`,
+  unknownSizes: (n) => `bez znanej wielkości: ${count(n, 'plik', 'pliki', 'plików')}, nie ma ich treści w klonie`,
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,
   scope: 'zakres',
   scopes: { changes: 'różnice', all: 'wszystkie' },

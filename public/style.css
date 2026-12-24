@@ -308,11 +308,68 @@ input[type='range']::-moz-range-thumb {
   overflow-wrap: anywhere;
 }
 
-/* The bar of a commit: what it added and what it removed. Its place is there before the numbers come. */
-.change {
+/* The bar of a version is as long as the whole repository was large. */
+.total {
   display: flex;
   height: 3px;
   margin-top: 2px;
+}
+
+.version[aria-selected='true'] .part {
+  background-color: var(--accent);
+}
+
+/* Bars alone, in rows as high as those of files. */
+.versions[data-view='bars'] .version {
+  contain-intrinsic-height: 5px;
+  height: 6px;
+  padding: 0 8px 1px 34px;
+}
+
+.versions[data-view='bars'] .subject,
+.versions[data-view='bars'] .details {
+  display: none;
+}
+
+.versions[data-view='bars'] .total {
+  height: 5px;
+  margin-top: 0;
+}
+
+.versions[data-view='bars'] .check::before {
+  top: 1px;
+  left: 16px;
+  width: 3px;
+  height: 3px;
+  border: 0;
+  background-color: var(--muted);
+}
+
+.versions[data-view='bars'] .check:hover::before,
+.versions[data-view='bars'] .version[aria-selected='true'] .check::before {
+  top: 0;
+  left: 12px;
+  width: 12px;
+  height: 5px;
+  background-color: var(--accent);
+}
+
+.versions[data-view='bars'] .version:focus-visible {
+  outline: none;
+}
+
+.version.aimed .part {
+  background-color: var(--fg);
+}
+
+.versions[data-view='bars'] .version:focus-visible .check::before {
+  background-color: var(--fg);
+}
+
+/* What the clone lacks. */
+.note {
+  padding: 0 12px 8px;
+  color: var(--muted);
 }
 
 .settings {
