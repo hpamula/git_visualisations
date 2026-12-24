@@ -34,11 +34,11 @@ const repoPath = (id, rest) => `repos/${encodeURIComponent(id)}/${rest}`;
 
 export const api = {
   login: (password) => call('login', { method: 'POST', body: { password } }),
-  repos: (signal) => call('repos', { signal }),
+  repos: () => call('repos'),
   extensions: () => call('extensions'),
-  versions: (id, signal) => call(repoPath(id, 'versions'), { signal }),
+  versions: (id) => call(repoPath(id, 'versions')),
   refresh: (id) => call(repoPath(id, 'refresh'), { method: 'POST' }),
   files: (id, sha, signal) => call(repoPath(id, `files/${sha}`), { signal }),
-  history: (id, signal) => call(repoPath(id, 'history'), { signal }),
+  history: (id) => call(repoPath(id, 'history')),
   sizes: (id, signal) => call(repoPath(id, 'sizes'), { signal }),
 };

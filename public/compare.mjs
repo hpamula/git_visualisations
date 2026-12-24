@@ -1,25 +1,6 @@
 // Two groups of versions as one list of files: the sum of all their paths. Pure functions.
 import { EXTENSION_COLORS } from './extensions.mjs';
-
-const collator = new Intl.Collator('en');
-const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-
-// The order that the server gives to a list: in every directory its files first, then its subdirectories,
-// each alphabetically.
-function sortByPath(files) {
-  return files
-    .map((file) => ({ file, names: file.path.split('/') }))
-    .sort((a, b) => {
-      for (let i = 0; ; i++) {
-        const aIsFile = i === a.names.length - 1;
-        const bIsFile = i === b.names.length - 1;
-        if (aIsFile !== bIsFile) return aIsFile ? -1 : 1;
-        const order = collator.compare(a.names[i], b.names[i]) || byCodeUnit(a.names[i], b.names[i]);
-        if (order || aIsFile) return order;
-      }
-    })
-    .map(({ file }) => file);
-}
+import { sortByPath } from './order.mjs';
 
 function statusOf(copies) {
   if (copies.every(({ group }) => group === 1)) return 'removed';

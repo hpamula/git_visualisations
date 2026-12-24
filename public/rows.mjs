@@ -97,12 +97,12 @@ export function createRuler(font) {
 }
 
 // The room taken by the longest text in its row, in px.
-function longestName(files, linesOf, ruler) {
+function longestName(files, lines, ruler) {
   let longest = 0;
-  for (const file of files) {
+  for (const [index, file] of files.entries()) {
     const extra = (file.status ? 2 : 0) + (!file.copies && sizeOf(file) === null ? 2 + strings.noContent.length : 0);
     const name = ruler.width(visiblePath(file.path)) + extra * ruler.column;
-    const width = Math.max(name, ...linesOf(file).map((text) => ruler.width(text)));
+    const width = Math.max(name, ...lines[index].map((text) => ruler.width(text)));
     longest = Math.max(longest, Math.ceil(MARGIN + indentOf(file) + width));
   }
   return longest;
@@ -113,12 +113,13 @@ function longestName(files, linesOf, ruler) {
 // A skipped group has no known width, hence --longest.
 // `bars` are those of each file, see barsOf(); `linesOf` gives the texts below the name of a file.
 export function createRows(view, files, { bars, value, ruler, linesOf }) {
+  const lines = view === 'names' ? files.map(linesOf) : [];
   const rows = files.map((file, index) => {
-    const row = view === 'bars' ? barRow(file) : nameRow(file, linesOf(file));
+    const row = view === 'bars' ? barRow(file) : nameRow(file, lines[index]);
     row.prepend(...bars[index].filter(({ size }) => size !== null).map((bar) => barElement(bar, value)));
     return row;
   });
-  const longest = view === 'names' ? longestName(files, linesOf, ruler) : 0;
+  const longest = view === 'names' ? longestName(files, lines, ruler) : 0;
   const groups = [];
   for (let start = 0; start < rows.length; start += GROUP) {
     const members = rows.slice(start, start + GROUP);

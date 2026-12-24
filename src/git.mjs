@@ -27,7 +27,7 @@ const running = new Set();
 /** Git repeats text from the remote: no control characters may reach a terminal, no credentials a log. */
 const printable = (text) => text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\/\/\S*@/g, '//').trim();
 
-export class GitError extends Error {
+class GitError extends Error {
   constructor(command, { exitCode, stderr, timedOut, network }) {
     super(`git ${command} ${timedOut ? 'timed out' : `failed (exit ${exitCode})`}: ${printable(stderr)}`);
     Object.assign(this, { exitCode, timedOut, network });

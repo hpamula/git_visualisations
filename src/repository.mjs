@@ -4,12 +4,13 @@ import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { sortByPath } from '../public/order.mjs';
 import { describeChanges, readFileChanges } from './changes.mjs';
 import { extensionShares } from './extensions.mjs';
 import { git, gitOrNull, linesOf, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
 import { readChanges, settle, totalSizes } from './totals.mjs';
-import { parseTree, sortByPath } from './tree.mjs';
+import { parseTree } from './tree.mjs';
 
 const FETCH_TIMEOUT_MS = 300_000;
 const SIZE_WAIT_MS = 30_000;

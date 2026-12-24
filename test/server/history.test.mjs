@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
+import { sortByPath } from '../../public/order.mjs';
 import { describeHistory } from '../../src/history.mjs';
-import { parseTree, sortByPath } from '../../src/tree.mjs';
+import { parseTree } from '../../src/tree.mjs';
 
 const TIME_LIMIT_MS = 2000; // generous: it guards against quadratic and exponential walks
 

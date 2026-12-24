@@ -1,9 +1,6 @@
-// File lists: parsing and order. Paths are bytes; `key` keeps them
+// Lists of files as git gives them. Paths are bytes; `key` keeps them
 // losslessly (one character per byte), `path` is what people see.
 import { splitNul } from './git.mjs';
-
-const collator = new Intl.Collator('en');
-const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Parses `git ls-tree -r -z`. */
 export function parseTree(buffer) {
@@ -13,22 +10,4 @@ export function parseTree(buffer) {
     const name = record.subarray(tab + 1);
     return { oid, isBlob: type === 'blob', key: name.toString('latin1'), path: name.toString('utf8') };
   });
-}
-
-/** In every directory its files first, then its subdirectories, each alphabetically. */
-export function sortByPath(files) {
-  return files
-    .map((file) => ({ file, names: file.path.split('/'), keys: file.key.split('/') }))
-    .sort((a, b) => {
-      for (let i = 0; ; i++) {
-        const aIsFile = i === a.names.length - 1;
-        const bIsFile = i === b.names.length - 1;
-        if (aIsFile !== bIsFile) return aIsFile ? -1 : 1;
-        const order = collator.compare(a.names[i], b.names[i])
-          || byCodeUnit(a.names[i], b.names[i])
-          || byCodeUnit(a.keys[i], b.keys[i]);
-        if (order || aIsFile) return order;
-      }
-    })
-    .map(({ file }) => file);
 }

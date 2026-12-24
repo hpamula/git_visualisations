@@ -32,7 +32,7 @@ export function sizeText({ size, status, copies }) {
 }
 
 // Texts about copies of one file: ' + ' within a group, an arrow from group 1 to group 2.
-export const byGroup = (copies, text) => [1, 2]
+const byGroup = (copies, text) => [1, 2]
   .map((group) => copies.filter((copy) => copy.group === group).map(text).join(' + '))
   .filter(Boolean).join(' → ');
 
