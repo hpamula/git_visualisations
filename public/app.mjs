@@ -451,7 +451,8 @@ function loadExtensions() {
 }
 
 let shownKey = null; // of the files that are on the screen or on their way, null when there are none
-let isPartial = false; // some of their sizes are missing, so they should be asked for again
+let lacking = 0; // how many of the files on the screen have no size, so that they should be asked for again
+let complete = new Map(); // `${repo id} ${sha}` -> the answer with all sizes, of what is on the screen
 let retries = 0;
 
 // A text in place of files.
@@ -495,15 +496,19 @@ async function showFiles() {
     return;
   }
   const key = sides.map(({ group, repo, sha }) => [group, repo.id, sha].join(':')).join();
-  if (key === shownKey && !isPartial) return;
-  if (key !== shownKey) retries = 0;
+  const isRetry = key === shownKey; // goes on without a word, as the files are on the screen
+  if (isRetry && !lacking) return;
+  if (!isRetry) {
+    retries = 0;
+    view.showLoading();
+  }
   shownKey = unknown.length ? null : key;
-  isPartial = false;
-  view.showLoading();
+  const lackingBefore = lacking;
+  lacking = 0;
 
   // A comparison of groups shows how far it is: the versions, the files and the history of every member.
   let done = sides.length - unknown.length;
-  const showProgress = () => { if (isComparingGroups()) view.showProgress(done, 3 * sides.length); };
+  const showProgress = () => { if (isComparingGroups() && !isRetry) view.showProgress(done, 3 * sides.length); };
   showProgress();
   try {
     await newest('files', async (signal) => {
@@ -524,18 +529,25 @@ async function showFiles() {
       }
 
       const past = Promise.allSettled(sides.map(({ repo }) => step(repo, loadHistory(repo.id))));
-      const lists = Promise.all(sides.map(({ repo, sha }) => step(repo, api.files(repo.id, sha, signal))));
+      const nameOf = ({ repo, sha }) => `${repo.id} ${sha}`;
+      const filesOf = async (side) => complete.get(nameOf(side)) ?? api.files(side.repo.id, side.sha, signal);
+      const lists = Promise.all(sides.map((side) => step(side.repo, filesOf(side))));
       const [answers] = await Promise.all([lists, loadExtensions()]);
       signal.throwIfAborted();
-      view.show(sides.map(({ group, repo, sha }, index) => {
-        const { versions, latest } = known.get(repo.id);
-        return { group, repo, version: versions.find((version) => version.sha === sha), isNewest: sha === latest, files: answers[index].files };
-      }));
+      const lackingIn = answers.map(({ files }) => files.filter(({ size }) => size === null).length);
+      complete = new Map(sides.flatMap((side, index) => (lackingIn[index] ? [] : [[nameOf(side), answers[index]]])));
+      lacking = lackingIn.reduce((sum, count) => sum + count, 0);
+      // The files of a version are always the same, only their missing sizes may come.
+      if (!isRetry || lacking !== lackingBefore) {
+        view.show(sides.map(({ group, repo, sha }, index) => {
+          const { versions, latest } = known.get(repo.id);
+          return { group, repo, version: versions.find((version) => version.sha === sha), isNewest: sha === latest, files: answers[index].files };
+        }));
+      }
 
       // Sizes may be missing because the server is still fetching them or is offline: ask again, first
       // a few times after a while, later with every refresh.
-      isPartial = answers.some(({ files }) => files.some(({ size }) => size === null));
-      if (isPartial) {
+      if (lacking) {
         retries += 1;
         if (retries <= RETRIES) retryTimer = setTimeout(showFiles, RETRY_INTERVAL);
       } else {
@@ -555,7 +567,7 @@ function askForPassword() {
   cancel('files', 'sizes');
   shownKey = null;
   state.repo = null;
-  for (const memory of [known, asking, histories, refreshStarted, refreshFailed]) memory.clear();
+  for (const memory of [known, asking, histories, complete, refreshStarted, refreshFailed]) memory.clear();
   repoBox.replaceChildren();
   groupsNote.hidden = true;
   refreshRow.hidden = true;
