@@ -429,8 +429,8 @@ header {
 
 .options {
   display: flex;
-  flex: none;
-  gap: 24px;
+  flex-wrap: wrap;
+  gap: 0 24px;
   margin-left: auto;
   white-space: nowrap;
   color: var(--muted);

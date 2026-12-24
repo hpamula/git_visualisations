@@ -18,6 +18,16 @@ export function parts(file, color) {
   return [common, { role: toSize > fromSize ? 'added' : 'removed', from: common.to, to: Math.max(fromSize, toSize) }];
 }
 
+// The orders of a list that comes sorted by directories. By size, the longest bar goes first, files without
+// a known size go last, and equal ones stay in the order of directories.
+export const orders = {
+  directories: (files) => files,
+  size: (files) => {
+    const sizes = new Map(files.map((file) => [file, parts(file)?.at(-1).to ?? -1]));
+    return files.toSorted((a, b) => sizes.get(b) - sizes.get(a));
+  },
+};
+
 // The largest size among the drawn files, which is 1 in both scales.
 export function largest(files) {
   let max = null;

@@ -81,6 +81,8 @@ export const strings = {
   scopes: { changes: 'różnice', all: 'wszystkie' },
   view: 'widok',
   views: { bars: 'paski', names: 'nazwy' },
+  order: 'kolejność',
+  orders: { directories: 'foldery', size: 'największe' },
   scale: 'skala',
   scales: { logarithmic: 'log₂', linear: 'liniowa' },
   noChanges: 'te wersje mają takie same pliki',

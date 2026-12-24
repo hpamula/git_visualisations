@@ -2,7 +2,7 @@
 import { choice, el, visible } from './dom.mjs';
 import { EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
-import { largest, parts, scales, unit } from './scale.mjs';
+import { largest, orders, parts, scales, unit } from './scale.mjs';
 import { createSelection } from './selection.mjs';
 import { formatDate, sizeText, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
@@ -53,8 +53,13 @@ export function createView(element) {
     showFiles();
     list.scrollTop = row * ROW[list.dataset.view]; // the same files stay in sight
   });
+  const orderChoice = rememberedChoice('order', strings.order, strings.orders, () => {
+    showFiles();
+    toTop();
+  });
   const scaleChoice = rememberedChoice('scale', strings.scale, strings.scales, () => showFiles());
-  const options = el('div', { class: 'options' }, scopeChoice.element, viewChoice.element, scaleChoice.element);
+  const options = el('div', { class: 'options' },
+    scopeChoice.element, viewChoice.element, orderChoice.element, scaleChoice.element);
   const facts = el('div', { class: 'facts' });
   const largestText = el('span');
   const empty = el('span');
@@ -118,7 +123,7 @@ export function createView(element) {
     const view = viewChoice.value();
     const before = files[pointed]?.path;
     point(-1);
-    files = comparison && scope === 'changes' ? all.filter((file) => file.status !== 'same') : all;
+    files = orders[orderChoice.value()](comparison && scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
     const max = largest(files);
     const value = (size) => scales[scaleChoice.value()](size, max);
     scopeChoice.set(scope);
