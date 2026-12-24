@@ -240,6 +240,44 @@ together('selection', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('a key held down picks once', async (t) => {
+    const { page } = await openGarden(shared, t);
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    for (const [key, count] of [['Enter', 1], ['Space', 0]]) {
+      for (let i = 0; i < 4; i += 1) await page.keyboard.down(key); // all but the first one are repeats
+      await page.keyboard.up(key);
+      assert.equal((await picked(page)).length, count, key);
+    }
+  });
+
+  test('the file picked with a key stays in sight', async (t) => {
+    const { page } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    await page.locator('.files').focus();
+    await page.keyboard.press('End');
+    for (const key of ['Enter', 'ArrowUp', 'Space', 'ArrowUp', 'Enter']) {
+      await page.keyboard.press(key);
+      const [row, list] = await page.evaluate(() => ['#pointed', '.files'].map((name) => document.querySelector(name).getBoundingClientRect().bottom));
+      assert.ok(row <= list, `${key}: ${row} > ${list}`);
+    }
+    assert.equal((await lines(page)).length, 3);
+  });
+
+  test('„wyczyść” gives the keyboard back to the list', async (t) => {
+    const { page } = await openGarden(shared, t);
+    await page.locator('.files').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await clearButton(page).focus();
+    await page.keyboard.press('Enter');
+    await check(page, [], null);
+    assert.ok(await page.locator('.files').evaluate((list) => list === document.activeElement));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await check(page, [1], ['README.md  1000 B']);
+  });
+
   test('lines of a comparison have signs and both sizes; a file that a version does not have says so', async (t) => {
     const { page, indexOf, problems } = await openGardenComparison(shared, t);
     const names = ['grows.txt', 'old.txt', 'src/new.mjs', 'not-downloaded.bin', 'README.md', 'rewritten.txt', 'empty.txt'];

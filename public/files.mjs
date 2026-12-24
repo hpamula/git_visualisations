@@ -83,7 +83,11 @@ export function createView(element) {
 
   // ---- Picking files with a click; they stay picked in the other view, scale and version.
 
-  const selection = createSelection(() => showSelection());
+  const selection = createSelection(() => {
+    const hadFocus = selection.element.contains(document.activeElement);
+    showSelection();
+    if (hadFocus) list.focus({ preventScroll: true }); // the field is gone
+  });
 
   function showSelection() {
     files.forEach((file, index) => {
@@ -183,11 +187,20 @@ export function createView(element) {
     if (event.pointerType !== 'touch') point(-1); // a lifted finger also leaves; the name it asked for stays
   });
 
+  // Scrolls no further than needed to see the whole row.
+  function reveal(index) {
+    byKeys = true;
+    const top = index * ROW.bars;
+    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + ROW.bars - list.clientHeight));
+  }
+
   list.addEventListener('keydown', (event) => {
     if (list.dataset.view !== 'bars' || !files.length || event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
+      if (event.repeat || pointed < 0) return;
       pick(pointed);
+      reveal(pointed); // the field may have covered it
       return;
     }
     const page = Math.max(1, Math.floor(list.clientHeight / ROW.bars) - 1);
@@ -196,14 +209,12 @@ export function createView(element) {
     };
     if (!Object.hasOwn(steps, event.key)) return;
     event.preventDefault();
-    byKeys = true;
     const isJump = event.key === 'Home' || event.key === 'End';
     const first = Math.ceil(list.scrollTop / ROW.bars); // the first arrow points at the top of what is seen
     const target = pointed < 0 && !isJump ? first : pointed + steps[event.key];
     const index = Math.min(Math.max(target, 0), files.length - 1);
     point(index);
-    const top = index * ROW.bars;
-    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + ROW.bars - list.clientHeight));
+    reveal(index);
   });
 
   function show(allFiles, comparison, repo, title, details) {
