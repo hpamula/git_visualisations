@@ -215,3 +215,147 @@ together('shortcuts', () => {
     await page.waitForFunction(() => document.querySelector('.shortcuts').scrollTop > 0);
   });
 });
+
+together('keys that work everywhere', () => {
+  const panel = (page) => page.locator('#panel');
+  const heights = (page) => page.evaluate(() => {
+    const boxOf = (name) => document.querySelector(name).getBoundingClientRect().height;
+    return { file: boxOf('.file'), bar: boxOf('.file .part'), version: boxOf('.version') };
+  });
+
+  test('B hides the panel and brings it back, and files take its room', async (t) => {
+    const { page, problems } = await openGarden(shared, t);
+    const look = () => page.evaluate(() => {
+      const list = document.querySelector('.files');
+      const ends = [...list.querySelectorAll('.part')].map((part) => part.getBoundingClientRect().right);
+      return { left: document.querySelector('#view').getBoundingClientRect().left, edge: list.getBoundingClientRect().left + list.clientWidth, end: Math.max(...ends) };
+    });
+    const before = await look();
+    assert.equal(before.left, 320);
+    for (const key of ['b', 'Shift+B']) {
+      await page.keyboard.press(key);
+      assert.equal(await panel(page).isVisible(), false, key);
+      await page.waitForFunction(() => { // bars get their new lengths with the next frame
+        const list = document.querySelector('.files');
+        const end = Math.max(...[...list.querySelectorAll('.part')].map((part) => part.getBoundingClientRect().right));
+        return Math.abs(end - list.getBoundingClientRect().left - list.clientWidth) < 0.1;
+      });
+      assert.equal((await look()).left, 0);
+      await page.keyboard.press('b');
+      assert.equal(await panel(page).isVisible(), true);
+      await page.waitForFunction((end) => Math.abs(Math.max(...[...document.querySelectorAll('.files .part')]
+        .map((part) => part.getBoundingClientRect().right)) - end) < 0.1, before.end);
+      assert.deepEqual(await look(), before);
+    }
+    // The files work without the panel, and a reload brings it back.
+    await page.keyboard.press('b');
+    const { x, y } = await rowPlace(page, 4);
+    await page.mouse.click(x + 300, y);
+    assert.equal(await field(page).inputValue(), 'README.md  1000 B');
+    for (let i = 0; i < 2; i += 1) await page.keyboard.down('b'); // the second one is a repeat
+    await page.keyboard.up('b');
+    assert.equal(await panel(page).isVisible(), true, 'a key held down does it once');
+    await page.keyboard.press('b');
+    await page.reload();
+    await waitForFiles(page, 'Hostile');
+    assert.equal(await panel(page).isVisible(), true);
+    assert.deepEqual(problems, []);
+  });
+
+  test('+ and − change the height of the bars of files and versions, 0 brings it back', async (t) => {
+    const { page, problems } = await openGarden(shared, t);
+    await page.locator('.version .part').first().waitFor({ state: 'attached' });
+    const height = (step) => ({ file: step, bar: step - 1, version: step });
+    assert.deepEqual(await heights(page), height(6));
+    for (const [key, expected] of [['+', 7], ['=', 8], ['-', 7], ['-', 6], ['-', 5], ['0', 6], ['+', 7]]) {
+      await page.keyboard.press(key);
+      assert.deepEqual(await heights(page), height(expected), key);
+    }
+    await page.reload();
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await heights(page), height(7), 'remembered');
+    for (let i = 0; i < 10; i += 1) await page.keyboard.press('-');
+    assert.deepEqual(await heights(page), height(2), 'no thinner than a pixel');
+    for (let i = 0; i < 40; i += 1) await page.keyboard.press('+');
+    assert.deepEqual(await heights(page), height(30));
+    await page.keyboard.press('0');
+    // Names have their own height.
+    await pickOption(page, 'nazwy');
+    const { file } = await heights(page);
+    await page.keyboard.press('+');
+    assert.equal((await heights(page)).file, file);
+    await pickOption(page, 'paski');
+    assert.deepEqual(await heights(page), height(6), 'nor does it change unseen');
+    assert.deepEqual(problems, []);
+  });
+
+  test('all bars of a comparison get higher, with the same gaps', async (t) => {
+    const { page, files } = await openGardenComparison(shared, t);
+    await pickOption(page, 'często zmieniane');
+    const index = await page.locator('.file').evaluateAll((rows) => rows.findIndex((row) => row.ariaLabel.startsWith('~ grows')));
+    assert.ok(index >= 0 && files.length);
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press('+');
+    const look = () => page.locator('.file').nth(index).evaluate((row) => {
+      const { top, height } = row.getBoundingClientRect();
+      return [height, ...[...row.querySelectorAll('.part')].map((part) => part.getBoundingClientRect()).map((part) => [part.top - top, part.height])];
+    });
+    assert.deepEqual(await look(), [42, [0, 9], [10, 9], [20, 9], [30, 9]]);
+    await page.keyboard.press('0');
+    assert.deepEqual(await look(), [26, [0, 5], [6, 5], [12, 5], [18, 5]]);
+  });
+
+  test('the bar that is pointed at stays where it is, without one the first in sight does', async (t) => {
+    const { page, problems } = await shared.open(t, { prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, /./);
+    const list = page.locator('.files');
+    await list.evaluate((element) => { element.scrollTop = 6 * 500; });
+    const top = (index) => page.locator('.file').nth(index).evaluate((row) => row.getBoundingClientRect().top);
+    const pointed = () => page.locator('.file').evaluateAll((rows) => rows.findIndex((row) => row.id === 'pointed'));
+    const { x, y } = await rowPlace(page, 550);
+    await page.mouse.move(x + 300, y);
+    const before = await top(550);
+    for (const key of ['+', '+', '+', '-', '0', '-']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(60); // the browser tells what came under the pointer
+      assert.equal(await pointed(), 550, key);
+      assert.equal(await top(550), before, key);
+    }
+    await page.keyboard.press('0');
+    await page.locator('.settings').hover();
+    assert.equal(await pointed(), -1);
+    const first = await top(500);
+    await page.keyboard.press('+');
+    assert.ok(Math.abs(await top(500) - first) < 1);
+    assert.deepEqual(problems, []);
+  });
+
+  test('where text is typed, and together with Ctrl, Alt or Meta, they do nothing', async (t) => {
+    const { mock, page } = await openGarden(shared, t);
+    await button(page, 'kolory').click();
+    const colour = page.locator('.color input').first();
+    await colour.fill('');
+    await colour.press('b');
+    await colour.press('+');
+    await colour.press('0');
+    assert.equal(await colour.inputValue(), 'b+0');
+    assert.equal(await panel(page).isVisible(), true);
+    const before = await heights(page);
+    await page.locator('.files').focus();
+    for (const modifier of ['Control', 'Alt', 'Meta']) {
+      for (const [key, code] of [['b', 'KeyB'], ['+', 'Equal'], ['0', 'Digit0']]) {
+        // Sent straight to the page, for the browser has uses of its own for them.
+        const isFree = await page.evaluate((init) => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })),
+          { key, code, ctrlKey: modifier === 'Control', altKey: modifier === 'Alt', metaKey: modifier === 'Meta' });
+        assert.ok(isFree, `${modifier} ${key} is left to the browser`);
+      }
+    }
+    assert.deepEqual([await heights(page), await panel(page).isVisible()], [before, true]);
+
+    mock.logOut();
+    await versions(page).nth(1).click();
+    const password = page.locator('main input');
+    await password.press('b');
+    await password.press('0');
+    assert.equal(await password.inputValue(), 'b0');
+  });
+});
