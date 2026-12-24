@@ -70,7 +70,7 @@ html {
 
 body {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
 }
@@ -209,6 +209,7 @@ input[type='range']::-moz-range-thumb {
 #panel {
   display: flex;
   flex-direction: column;
+  width: 320px;
   min-height: 0;
   border-right: 1px solid var(--muted);
 }
@@ -321,8 +322,8 @@ input[type='range']::-moz-range-thumb {
 
 /* Bars alone, in rows as high as those of files. */
 .versions[data-view='bars'] .version {
-  contain-intrinsic-height: 5px;
-  height: 6px;
+  contain-intrinsic-height: calc(var(--row) - 1px);
+  height: var(--row);
   padding: 0 8px 1px 34px;
 }
 
@@ -332,25 +333,24 @@ input[type='range']::-moz-range-thumb {
 }
 
 .versions[data-view='bars'] .total {
-  height: 5px;
+  height: calc(var(--row) - 1px);
   margin-top: 0;
 }
 
 .versions[data-view='bars'] .check::before {
-  top: 1px;
-  left: 16px;
+  inset: 0 auto 1px 16px;
   width: 3px;
-  height: 3px;
+  height: min(3px, var(--row) - 1px);
+  margin-block: auto;
   border: 0;
   background-color: var(--muted);
 }
 
 .versions[data-view='bars'] .check:hover::before,
 .versions[data-view='bars'] .version[aria-selected='true'] .check::before {
-  top: 0;
   left: 12px;
   width: 12px;
-  height: 5px;
+  height: calc(var(--row) - 1px);
   background-color: var(--accent);
 }
 
@@ -462,6 +462,7 @@ input[type='range']::-moz-range-thumb {
 /* ---- Main view */
 
 #view {
+  grid-column: 2;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -653,9 +654,21 @@ header {
   padding-right: max(0px, var(--longest) - 100%);
 }
 
+.names .file {
+  --start: 16px; /* where frames begin */
+  --middle: 9px; /* of their height */
+  width: calc(100% - var(--start));
+}
+
 .file {
   position: relative;
   display: flex;
+  padding-left: var(--start);
+}
+
+/* A picked file: a line from the left edge to its bar. */
+.picked {
+  background: linear-gradient(var(--muted), var(--muted)) 0 var(--middle) / var(--start) 1px no-repeat;
 }
 
 .names .file {
@@ -663,20 +676,20 @@ header {
   padding-bottom: 4px;
 }
 
-/* Bars alone. A row is a bar of 5 px and 1 px below it, and reacts to the pointer along its whole width. */
+/* Bars alone. A row is a bar and 1 px below it, and reacts to the pointer along its whole width. */
 .bars {
   overflow-x: hidden;
 }
 
 .bars .file {
-  height: 6px;
+  height: var(--row);
   padding-bottom: 1px;
 }
 
 /* In a comparison, a file that did not change. */
 .bars .same .part {
-  height: 2px;
-  margin-top: 2px;
+  align-self: center;
+  height: max(1px, (var(--row) - 1px) * 0.4);
 }
 
 /* The row that is pointed at, and those that are picked. The line at the start shows also a file that has no bar. */
@@ -694,12 +707,8 @@ header {
   content: '';
   flex: 1;
   height: 1px;
-  margin-top: 2px;
+  margin-top: var(--middle);
   background-color: var(--muted);
-}
-
-.names #pointed.picked::after {
-  margin-top: 10px;
 }
 
 /* Around a name, a bar is a frame with walls of 1 px. It is painted as a full box with a hole, because a border would

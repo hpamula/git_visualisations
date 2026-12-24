@@ -86,6 +86,9 @@ export const strings = {
     ] },
     { name: 'wszędzie', keys: [
       ['Esc', 'wyczyść zaznaczenie plików'],
+      ['B', 'ukryj albo pokaż lewą belkę'],
+      ['+ −', 'wyższe, niższe paski'],
+      ['0', 'domyślna wysokość pasków'],
       ['Tab', 'przejdź dalej, np. z wersji do plików'],
     ] },
   ],

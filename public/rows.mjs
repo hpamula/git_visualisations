@@ -4,12 +4,13 @@ import { colorOf } from './extensions.mjs';
 import { parts } from './scale.mjs';
 import { sizeText, strings } from './strings.mjs';
 
-export const ROW = { bars: 6, names: 24 }; // px from one row to the next, as in style.css
+export const ROW = { bars: 6, names: 24 }; // px from one row to the next; that of bars can be changed
 const MARGIN = 6; // px from the edge of a frame to the name
 const INDENT = 16; // px per directory level
+const GUTTER = 16; // px before all files, for the line that leads to a picked one; as in style.css
 const GROUP = 100; // rows
 
-export const indentOf = (file) => (file.path.split('/').length - 1) * INDENT;
+export const indentOf = (file) => GUTTER + (file.path.split('/').length - 1) * INDENT;
 
 const isAscii = (text) => /^[ -~]*$/.test(text);
 
@@ -50,7 +51,7 @@ function barRow(file, segments, value) {
   const row = el('li', {
     class: `file ${file.status ?? ''}`, role: 'option', 'aria-selected': 'false', 'aria-label': label(file),
   }, ...bar(segments ?? [], value, (fraction) => `calc(var(--unit) * ${fraction})`));
-  row.style.setProperty('padding-left', `${indentOf(file)}px`);
+  row.style.setProperty('--start', `${indentOf(file)}px`);
   return row;
 }
 
@@ -99,7 +100,7 @@ export function createRows(view, files, { extensions, value, ruler }) {
   for (let start = 0; start < rows.length; start += GROUP) {
     const members = rows.slice(start, start + GROUP);
     const group = el('ul', view === 'bars' ? { role: 'group' } : {}, ...members);
-    group.style.setProperty('height', `${members.length * ROW[view]}px`);
+    group.style.setProperty('height', view === 'bars' ? `calc(var(--row) * ${members.length})` : `${members.length * ROW.names}px`);
     group.style.setProperty('--longest', `${longest}px`);
     groups.push(group);
   }

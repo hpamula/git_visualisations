@@ -44,12 +44,28 @@ for (const [one, other] of [[colors, shortcuts], [shortcuts, colors]]) {
 theme.onChange(() => themes.set(theme.current()));
 themes.set(theme.current());
 
-document.getElementById('panel').append(
+const panel = document.getElementById('panel');
+panel.append(
   repoBox, refreshRow, sizesNote, versionList.element, colors.body, shortcuts.body,
   el('div', { class: 'settings' }, themes.element, shortcuts.toggle, colors.toggle));
 
 const view = createView(document.getElementById('view'), versionList.setDisplay);
 versionList.setDisplay(view.display());
+
+// ---- Keys that work everywhere, except where text is typed
+
+const STEPS = { '+': 1, '=': 1, '-': -1, 0: 0 }; // px of the height of bars; 0 is the default height
+
+document.addEventListener('keydown', (event) => {
+  if (event.ctrlKey || event.altKey || event.metaKey) return;
+  if (event.target.matches("input[type='text'], input[type='password']")) return;
+  if (event.key.toLowerCase() === 'b') {
+    if (event.repeat) return;
+    panel.hidden = !panel.hidden; // not remembered: reloading the page always brings it back
+  } else if (Object.hasOwn(STEPS, event.key)) view.changeHeight(STEPS[event.key]);
+  else return;
+  event.preventDefault();
+});
 
 // ---- Requests: a newer one of the same kind cancels the older, so a late answer never wins
 

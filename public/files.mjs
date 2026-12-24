@@ -7,20 +7,30 @@ import { createSelection } from './selection.mjs';
 import { formatDate, sizeText, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
 
-// A switch in the header whose choice is remembered in localStorage; the first option is the default.
-function rememberedChoice(name, caption, options, onPick) {
-  const key = `git-visualisations.${name}`;
-  let [picked] = Object.keys(options);
+const HEIGHT = { default: 6, min: 2, max: 30 }; // px from one bar to the next
+
+function recall(name) {
   try {
-    const saved = localStorage.getItem(key);
-    if (Object.hasOwn(options, saved)) picked = saved;
-  } catch { /* no storage: default */ }
+    return localStorage.getItem(`git-visualisations.${name}`);
+  } catch {
+    return null; // no storage: default
+  }
+}
+
+function remember(name, value) {
+  try {
+    localStorage.setItem(`git-visualisations.${name}`, value);
+  } catch { /* works without storage, only not remembered */ }
+}
+
+// A switch in the header whose choice is remembered; the first option is the default.
+function rememberedChoice(name, caption, options, onPick) {
+  const saved = recall(name);
+  let picked = Object.hasOwn(options, saved) ? saved : Object.keys(options)[0];
   const { element, set } = choice(caption, Object.entries(options), (value) => {
     picked = value;
     set(picked);
-    try {
-      localStorage.setItem(key, picked);
-    } catch { /* works without storage, only not remembered */ }
+    remember(name, picked);
     onPick();
   });
   element.prepend(el('span', {}, `${caption}:`));
@@ -34,7 +44,7 @@ function totalSize(files, side) {
   return { bytes: sizes.reduce((sum, size) => sum + size, 0), isComplete: !sizes.includes(null) };
 }
 
-// `onDisplay` is told about every change of the view and the scale.
+// `onDisplay` is told about every change of the view, the scale and the height of bars.
 export function createView(element, onDisplay) {
   let shown = null; // { files, comparison } on the screen
   let files = []; // those of them that are in the list
@@ -69,7 +79,7 @@ export function createView(element, onDisplay) {
     showFiles();
     onDisplay(display());
   });
-  const display = () => ({ view: viewChoice.value(), scale: scaleChoice.value() });
+  const display = () => ({ view: viewChoice.value(), scale: scaleChoice.value(), height: ROW.bars });
   const options = el('div', { class: 'options' },
     scopeChoice.element, viewChoice.element, orderChoice.element, scaleChoice.element);
   const facts = el('div', { class: 'facts' });
@@ -86,6 +96,13 @@ export function createView(element, onDisplay) {
       facts),
     pointedLine);
   const list = el('div', { class: 'files', tabindex: '0' });
+
+  function setHeight(height) {
+    ROW.bars = Math.min(Math.max(height, HEIGHT.min), HEIGHT.max);
+    list.style.setProperty('--row', `${ROW.bars}px`);
+    list.style.setProperty('--middle', `${Math.floor(ROW.bars / 2) - 1}px`);
+  }
+  setHeight(Number(recall('height')) || HEIGHT.default);
 
   function showName(version = null) {
     const file = files[pointed];
@@ -145,7 +162,8 @@ export function createView(element, onDisplay) {
     const { scrollTop } = list;
     // The button may go up on the next row: a click means the row where it went down.
     const target = pressed && !isDragged(event) ? pressed.target : event.target;
-    pick(rows.indexOf(target.closest('.file')));
+    const index = rows.indexOf(target.closest('.file'));
+    pick(index);
     // At the end of the list, a smaller field would move the rows down under the pointer. Until the pointer
     // leaves, its room stays empty instead.
     setSpare(0);
@@ -153,6 +171,7 @@ export function createView(element, onDisplay) {
       setSpare(scrollTop - list.scrollTop);
       list.scrollTop = scrollTop;
     }
+    if (index >= 0 && selection.has(files[index].path)) reveal(index); // the field may have covered it
   });
 
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape') selection.dismiss(); });
@@ -228,8 +247,9 @@ export function createView(element, onDisplay) {
   // Scrolls no further than needed to see the whole row.
   function reveal(index) {
     byKeys = true;
-    const top = index * ROW.bars;
-    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + ROW.bars - list.clientHeight));
+    const height = ROW[list.dataset.view];
+    const top = index * height;
+    list.scrollTop = Math.min(top, Math.max(list.scrollTop, top + height - list.clientHeight));
   }
 
   list.addEventListener('keydown', (event) => {
@@ -275,6 +295,19 @@ export function createView(element, onDisplay) {
 
   return {
     display,
+
+    // Makes bars higher or lower by `step` px, 0 brings the default back. The bar that is pointed at, or
+    // else the first one in sight, stays in its place.
+    changeHeight(step) {
+      if (viewChoice.value() !== 'bars') return;
+      const index = pointed < 0 ? list.scrollTop / ROW.bars : pointed;
+      const offset = index * ROW.bars - list.scrollTop;
+      setHeight(step ? ROW.bars + step : HEIGHT.default);
+      remember('height', ROW.bars);
+      byKeys = true;
+      list.scrollTop = index * ROW.bars - offset;
+      onDisplay(display());
+    },
 
     // The name of the version whose bar is pointed at: { subject, details }; null for none.
     showVersionName: showName,

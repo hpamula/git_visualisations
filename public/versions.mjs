@@ -47,7 +47,7 @@ export function createVersionList(onPick, onPoint) {
   // ---- The size of the whole repository in each version, as a bar; the largest one fills the width.
 
   const sizes = new Map(); // sha -> bytes, null when unknown
-  let display = { view: 'bars', scale: 'logarithmic' };
+  let display = {}; // { view, scale, height }, set before the first versions come
 
   function showBars() {
     const max = Math.max(0, ...[...rows.keys()].map((sha) => sizes.get(sha) ?? 0));
@@ -177,14 +177,16 @@ export function createVersionList(onPick, onPoint) {
       if (pointed) onPoint(nameOf(pointed));
     },
 
-    // The same versions stay in sight when the view changes.
+    // The same versions stay in sight when the view or the height changes.
     setDisplay(next) {
-      const first = [...rows.values()].find((row) => row.offsetTop + row.offsetHeight > element.scrollTop);
-      point(null);
+      if (next.view !== display.view) point(null);
+      const row = pointed ?? [...rows.values()].find(({ offsetTop, offsetHeight }) => offsetTop + offsetHeight > element.scrollTop);
+      const offset = pointed ? pointed.offsetTop - element.scrollTop : 0;
       display = next;
       element.dataset.view = display.view;
+      element.style.setProperty('--row', `${display.height}px`);
       showBars();
-      if (first) element.scrollTop = first.offsetTop;
+      if (row) element.scrollTop = row.offsetTop - offset;
     },
   };
 }
