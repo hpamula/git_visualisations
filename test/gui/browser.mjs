@@ -44,10 +44,25 @@ export function setUp() {
   return shared;
 }
 
+// The default palette, in the order in which the page lists it. What can be clicked is in `accent`, or in `current` when a
+// click would change nothing.
+export const COLOURS = {
+  dark: {
+    bg: '#000000', fg: '#e8e8e8', muted: '#7d7d7d', accent: '#4da3ff', current: '#f07ac8',
+    ext1: '#3fd9c0', ext2: '#dccb14', ext3: '#d54e03', ext4: '#b73ed7', ext5: '#d3bbff', added: '#3fb950', removed: '#ff6b6b',
+  },
+  light: {
+    bg: '#ffffff', fg: '#1a1a1a', muted: '#707070', accent: '#0b62c4', current: '#9a1669',
+    ext1: '#045e62', ext2: '#819500', ext3: '#832d00', ext4: '#741e83', ext5: '#957dda', added: '#1a7f37', removed: '#cf222e',
+  },
+};
+export const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`; // as styles say it
+export const pixel = (hex) => parseInt(hex.slice(1), 16); // as readPixels() does
+
 // What a file's bar should be coloured with, for the ranking of the mock server.
 export function colorOf(path, ranking = ['txt', 'mjs', 'css', 'html', 'json']) {
   const extension = /[^/]\.([^./]+)$/.exec(path)?.[1].toLowerCase();
-  return ['accent', 'ext2', 'ext3', 'ext4', 'ext5'][ranking.indexOf(extension)] ?? 'muted';
+  return ['ext1', 'ext2', 'ext3', 'ext4', 'ext5'][ranking.indexOf(extension)] ?? 'muted';
 }
 
 // What is different in the files of two versions, worked out from their lists: [{ path, status, fromSize, toSize,
@@ -172,10 +187,6 @@ export async function readPixels(page, clip) {
 
 // ---- The two squares before every row of both lists
 
-const TEXTS = { dark: 0xe8e8e8, light: 0x1a1a1a };
-const MUTED = { dark: 0x7d7d7d, light: 0x707070 };
-const BACKGROUND = { dark: 0, light: 0xffffff };
-
 // The first square when it is lit, and the dot in its place when it is not: [left, top, width, height], worked out by
 // hand for rows whose bars take so many px.
 const SQUARES = {
@@ -214,7 +225,7 @@ export async function paintedBefore(page, wanted) {
   for (const box of boxes) {
     const own = Array.from({ length: box.height }, (_, line) => (
       [...pixels.subarray((box.y - y + line) * width + box.x - x, (box.y - y + line) * width + box.x - x + box.width)])).flat();
-    found[box.kind].push(rectanglesIn(own, box.width, BACKGROUND[theme]));
+    found[box.kind].push(rectanglesIn(own, box.width, pixel(COLOURS[theme].bg)));
   }
   return { ...found, theme };
 }
@@ -236,36 +247,59 @@ function rectanglesIn(pixels, width, bg) {
 }
 
 // Checks the squares on the screen, { files, versions }: of `rows`, the first square of those in `picked` is lit, the
-// others have a dot; the second one is there only for the row `pointed`. `height` is what the bars of a row take, or a
-// name from the table.
+// others have a dot; the second one is there only for those in `lit`, see litRows(). `height` is what the bars of a row
+// take, or a name from the table.
 export async function checkSquares(page, lists, message = '') {
   const painted = await paintedBefore(page, Object.fromEntries(Object.entries(lists).map(([kind, { rows }]) => [kind, rows])));
-  const [lit, dot] = [TEXTS[painted.theme], MUTED[painted.theme]];
-  for (const [kind, { rows, height, picked = [], pointed = null }] of Object.entries(lists)) {
+  const [white, grey] = ['fg', 'muted'].map((role) => pixel(COLOURS[painted.theme][role]));
+  for (const [kind, { rows, height, picked = [], lit = [] }] of Object.entries(lists)) {
     const edge = kind === 'files' ? 0 : 12;
     const at = ([left, ...others], more = 0) => [edge + more + left, ...others];
     rows.forEach((index, i) => {
       const expected = [
-        picked.includes(index) ? [lit, ...at(SQUARES[height].lit)] : [dot, ...at(SQUARES[height].dot)],
-        ...(index === pointed ? [[lit, ...at(SQUARES[height].lit, SECOND)]] : []),
+        picked.includes(index) ? [white, ...at(SQUARES[height].lit)] : [grey, ...at(SQUARES[height].dot)],
+        ...(lit.includes(index) ? [[white, ...at(SQUARES[height].lit, SECOND)]] : []),
       ].sort((a, b) => a[2] - b[2] || a[1] - b[1]);
       assert.deepEqual(painted[kind][i], expected, `${message}: ${kind}, row ${index}, ${height}`);
     });
   }
 }
 
-// ---- What belongs to a row that is pointed at in the other list
+// ---- What belongs together in the two lists
 
-// Indexes of the rows that turned white because of it. A row without a bar has nothing to turn white.
-const touchedIn = (page, kind) => page.locator(`.${kind}`).evaluate((list) => {
+// Indexes of the rows of `files` or `versions` whose second square is lit: of the one that is pointed at, or of all that have
+// to do with what is pointed at in the other list.
+export const litRows = (page, kind) => page.locator(`.${kind}`).evaluate((list) => (
+  [...list.querySelectorAll('.file, .version')].flatMap((row, index) => (
+    getComputedStyle(row.querySelector('.check') ?? row, '::after').display === 'none' ? [] : [index]))));
+
+// Indexes of the versions that changed a picked file. Their bars are white, and no others are; one of unknown size has none.
+export const touchedVersions = (page) => page.locator('.versions').evaluate((list) => {
   const white = getComputedStyle(document.documentElement).color;
-  return [...list.querySelectorAll('.file, .version')].flatMap((row, index) => {
+  return [...list.children].flatMap((row, index) => {
     const isTouched = row.classList.contains('touched');
-    const bars = [...row.querySelectorAll('.part')].map((part) => getComputedStyle(part).backgroundColor === white);
-    const isWhite = isTouched || row.matches('#pointed, .aimed');
-    if (bars.some((bar) => bar !== isWhite)) return [`${index}: ${isWhite ? 'has another colour' : 'should keep its colour'}`];
+    const bar = row.querySelector('.part');
+    if (bar && (getComputedStyle(bar).backgroundColor === white) !== isTouched) return [`${index}: ${isTouched ? 'is not' : 'should not be'} white`];
     return isTouched ? [index] : [];
   });
 });
-export const touchedFiles = (page) => touchedIn(page, 'files');
-export const touchedVersions = (page) => touchedIn(page, 'versions');
+
+// Checks the marks over the scrollbar of `files` or `versions`: the left half has one for every row in `picked`, the right half
+// for every row in `pointed`, each 4 px wide and 2 px high. A list that has room for all its rows needs none.
+export async function checkMarks(page, kind, { picked = [], pointed = [] }, message = '') {
+  const { marks, count, height, isLonger } = await page.locator(`.${kind}`).evaluate((list) => {
+    const { left, right, top, height: whole } = list.getBoundingClientRect();
+    return {
+      marks: [...list.nextElementSibling.children].map((mark) => {
+        const box = mark.getBoundingClientRect();
+        return [box.left === right - 10 ? 'picked' : box.right === right && box.left > left ? 'pointed' : 'out of place', box.top - top, box.width, box.height];
+      }),
+      count: list.querySelectorAll('.file, .version').length,
+      height: whole,
+      isLonger: list.scrollHeight > list.clientHeight,
+    };
+  });
+  const places = (rows) => new Set(isLonger ? rows.map((index) => Math.round((index / count) * (height - 2))) : []);
+  const expected = Object.entries({ picked, pointed }).flatMap(([half, rows]) => [...places(rows)].map((top) => [half, top, 4, 2]));
+  assert.deepEqual(marks, expected, `${message}: marks of ${kind}`);
+}

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  checkSquares, comparison, GUTTER, openGarden, pickOption, pickView, pointAtNothing, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES,
+  checkSquares, COLOURS, comparison, GUTTER, litRows, openGarden, pickOption, pickView, pointAtNothing, rgb, rowPlace, SCALES, selectedShas, setUp, subjectOf, THEMES,
   together, versions, waitForFiles,
 } from './browser.mjs';
 
@@ -165,7 +165,8 @@ together('bars of versions', () => {
     }
     assert.equal(await page.locator('.pointed :is(b, i)').count(), 0);
     const bar = versions(page).nth(3).locator('.part');
-    assert.equal(await bar.evaluate((part) => getComputedStyle(part).backgroundColor), 'rgb(232, 232, 232)', 'marked');
+    assert.equal(await bar.evaluate((part) => getComputedStyle(part).backgroundColor), rgb(COLOURS.dark.accent), 'its bar stays as it is');
+    assert.deepEqual(await litRows(page, 'versions'), [3]);
 
     // The place below the last bar, the list of files and the outside.
     const below = await barPlace(page, 10);
@@ -303,7 +304,7 @@ together('bars of versions', () => {
     await click(13, 14); // the first square of the very next one
     await chosen(12, 13);
     await waitForFiles(page, '→');
-    await checkSquares(page, { versions: { rows: [11, 12, 13, 14], height: 5, picked: [12, 13], pointed: 13 } });
+    await checkSquares(page, { versions: { rows: [11, 12, 13, 14], height: 5, picked: [12, 13], lit: [13] } });
     await click(13, 2); // the whole strip on the left does the same, up to the bars
     await chosen(12);
     await waitForFiles(page, subjectOf(mock, 'landscape', shas[12]));
@@ -535,18 +536,18 @@ together('bars of versions', () => {
     });
     await waitForFiles(page, 'Known');
     await barsAreThere(page);
-    const check = (pointed, message) => checkSquares(page, { versions: { rows: [0, 1, 2], height: 5, picked: [0], pointed } }, message);
+    const check = (lit, message) => checkSquares(page, { versions: { rows: [0, 1, 2], height: 5, picked: [0], lit } }, message);
     for (const index of [1, 2]) { // of unknown size, and without any files
       await pointAtNothing(page);
-      await check(null, 'nothing');
+      await check([], 'nothing');
       await versions(page).nth(index).hover();
-      await check(index, 'mouse');
+      await check([index], 'mouse');
       await pointAtNothing(page);
       await versions(page).nth(index - 1).focus();
       await page.keyboard.press('ArrowDown');
-      await check(index, 'keyboard');
+      await check([index], 'keyboard');
       await page.evaluate(() => document.activeElement.blur());
-      await check(null, 'nothing again');
+      await check([], 'nothing again');
     }
   });
 

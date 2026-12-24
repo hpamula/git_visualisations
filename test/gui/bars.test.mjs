@@ -3,20 +3,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  checkSquares, colorOf, comparison, GUTTER, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pickView, pointAtNothing,
-  readPixels, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
+  checkSquares, colorOf, COLOURS, comparison, GUTTER, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pickView,
+  pointAtNothing, readPixels, rgb, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
 const EPSILON = 0.04; // px: the browser keeps lengths in 1/64 px
 const INDENT = 16;
 const SLOT = 6; // px from one bar to the next
-
-const COLOURS = {
-  dark: { accent: '#4da3ff', ext2: '#dccb14', ext3: '#d54e03', ext4: '#b73ed7', ext5: '#d3bbff', muted: '#7d7d7d', added: '#3fb950', removed: '#ff6b6b' },
-  light: { accent: '#0b62c4', ext2: '#819500', ext3: '#832d00', ext4: '#741e83', ext5: '#957dda', muted: '#707070', added: '#1a7f37', removed: '#cf222e' },
-};
-const rgb = (hex) => `rgb(${[1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`;
 
 // The geometry and colours of every row; groups out of sight are drawn for the measurement.
 const measure = async (page) => JSON.parse(await page.evaluate(() => {
@@ -116,7 +110,6 @@ together('bars', () => {
         const older = repo.versions().versions[300].sha;
         await versions(page).nth(300).locator('.check').click();
         await waitForFiles(page, '→');
-        await pointAtNothing(page); // the files that a version changed stand out while it is pointed at
         const files = comparison(repo, older, repo.head);
         const different = files.filter((file) => file.status !== 'same');
         checkBars(await measure(page), different, inComparison, 'log₂', theme);
@@ -166,8 +159,7 @@ together('bars', () => {
       const step = 2 * SLOT + 2;
       const { width, pixels } = await readPixels(page, { x: box.x, y: box.y, width: 90, height: files.length * step });
       const column = (index, x) => Array.from({ length: step }, (_, y) => `#${pixels[(index * step + y) * width + x].toString(16).padStart(6, '0')}`);
-      const { muted, added, removed } = COLOURS[theme];
-      const bg = theme === 'dark' ? '#000000' : '#ffffff';
+      const { bg, muted, added, removed } = COLOURS[theme];
       const lines = (...counts) => counts.flatMap(([count, colour]) => Array(count).fill(colour));
       const nothing = lines([14, bg]);
       const start = GUTTER.files;
@@ -183,7 +175,7 @@ together('bars', () => {
 
       const empty = await rowPlace(page, indexOf('empty.txt'));
       await page.mouse.move(empty.x + 200, empty.y);
-      await checkSquares(page, { files: { rows: [indexOf('empty.txt')], height: 11, pointed: indexOf('empty.txt') } }, 'without a bar');
+      await checkSquares(page, { files: { rows: [indexOf('empty.txt')], height: 11, lit: [indexOf('empty.txt')] } }, 'without a bar');
       const { right } = empty;
       const row = await readPixels(page, { x: box.x + start, y: box.y + indexOf('empty.txt') * step, width: right - box.x - start, height: step });
       assert.deepEqual([...new Set(row.pixels)], [parseInt(bg.slice(1), 16)], 'nothing but the square shows that it is pointed at');
@@ -255,7 +247,7 @@ together('bars', () => {
       assert.deepEqual(await pointedRows(page), [indexOf('grows.txt')], 'no gaps between rows');
     }
     assert.deepEqual(await grows.locator('.part').evaluateAll((parts) => parts.map((part) => getComputedStyle(part).backgroundColor)),
-      Array(2).fill(rgb('#e8e8e8')), 'marked with the colour of texts');
+      ['removed', 'added'].map((role) => rgb(COLOURS.dark[role])), 'its bars stay as they are');
 
     await page.mouse.move(100, 500);
     assert.equal(await pointedText(page), '', 'leaving the list clears the line');
@@ -454,7 +446,7 @@ together('bars', () => {
     const picked = () => page.locator('.options [aria-pressed=true]').filter({ visible: true }).allInnerTexts();
     assert.deepEqual(await picked(), ['nie', 'foldery', 'log₂']);
     assert.match(await page.locator('.options').innerText(),
-      /opisy:\s+tak\s+nie\s+kolejność:\s+foldery\s+największe\s+często zmieniane\s+skala:\s+log₂\s+liniowa/);
+      /^opisy:\s+tak\s+\/\s+nie\s+kolejność:\s+foldery\s+\/\s+największe\s+\/\s+często zmieniane\s+skala:\s+log₂\s+\/\s+liniowa$/);
     const list = page.locator('.files');
     await list.evaluate((element) => { element.scrollTop = 6 * 500; });
     await pickView(page, 'names');
@@ -490,9 +482,9 @@ together('bars', () => {
     await waitForFiles(page, 'Hostile');
     const legend = () => page.locator('.legend > span').evaluateAll((items) => items.map((item) => (
       [item.textContent, getComputedStyle(item).color, getComputedStyle(item.firstChild).backgroundColor])));
-    const { accent, ext2, ext3, ext4, ext5, muted } = COLOURS.dark;
-    const expected = [['.txt', accent], ['.mjs', ext2], ['.css', ext3], ['.html', ext4], ['.json', ext5], ['pozostałe', muted]]
-      .map(([name, colour]) => [name, rgb('#e8e8e8'), rgb(colour)]);
+    const { fg, ext1, ext2, ext3, ext4, ext5, muted } = COLOURS.dark;
+    const expected = [['.txt', ext1], ['.mjs', ext2], ['.css', ext3], ['.html', ext4], ['.json', ext5], ['pozostałe', muted]]
+      .map(([name, colour]) => [name, rgb(fg), rgb(colour)]);
     assert.deepEqual(await legend(), expected);
     await pickView(page, 'names');
     assert.deepEqual(await legend(), expected);
@@ -526,7 +518,7 @@ together('bars', () => {
     mock.fail('/extensions');
     await versions(page).nth(2).click();
     await waitForFiles(page, 'Zmień');
-    assert.ok(await page.locator('.files .part.accent').count() > 0);
+    assert.ok(await page.locator('.files .part.ext1').count() > 0);
     assert.equal(colorOf('src/.env'), 'muted');
     assert.deepEqual(problems, []);
   });

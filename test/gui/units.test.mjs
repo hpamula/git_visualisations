@@ -172,7 +172,7 @@ test('the palette is the only place with colours, and there are no pop-ups', asy
       // A line of one colour: a gradient from the colour to itself.
       text = text.replace(/linear-gradient\((var\(--[\w-]+\)), \1\) 0 calc\([^;]*\) \/ var\(--start\) 1px no-repeat;/g, '$1;');
       for (const [, property, value] of text.matchAll(/([\w-]*(?:color|background|border|outline|shadow|text-decoration)[\w-]*):\s*([^;{}]+);/g)) {
-        const rest = value.replace(/var\(--(?:(?:dark|light)-)?(?:bg|fg|muted|accent|ext[2-5]|added|removed)\)/g, '')
+        const rest = value.replace(/var\(--(?:(?:dark|light)-)?(?:bg|fg|muted|accent|current|ext[1-5]|added|removed)\)/g, '')
           .replace(/(?<![\w-])(?:0|-?\d+px|solid|inset|none|underline|wavy|collapse|light|dark|border-box)\b/g, '').trim();
         assert.equal(rest, '', `${name}: ${property}: ${value}`);
       }

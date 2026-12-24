@@ -73,8 +73,8 @@ test('random groups: each file once, in the order of the server, with the status
 test('colours: the first of each group has its own, the others follow the palette of extensions', () => {
   const colors = (...groups) => sideColors(groups.map((group) => ({ group })));
   assert.deepEqual(colors(1, 2), ['removed', 'added']);
-  assert.deepEqual(colors(1, 1, 1, 2, 2), ['removed', 'accent', 'ext2', 'added', 'ext3']);
-  assert.deepEqual(colors(1, 2, 2, 2, 2, 2, 2, 2), ['removed', 'added', 'accent', 'ext2', 'ext3', 'ext4', 'ext5', 'accent'], 'and begin again');
+  assert.deepEqual(colors(1, 1, 1, 2, 2), ['removed', 'ext1', 'ext2', 'added', 'ext3']);
+  assert.deepEqual(colors(1, 2, 2, 2, 2, 2, 2, 2), ['removed', 'added', 'ext1', 'ext2', 'ext3', 'ext4', 'ext5', 'ext1'], 'and begin again');
 });
 
 const copy = (index, group, size) => ({ side: index, group, size });

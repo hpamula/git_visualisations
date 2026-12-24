@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkSquares, eventually, GUTTER, pickOption, pickView, pointAtNothing, readPixels, rowPlace, selectedShas, setUp, THEMES, title, together,
-  touchedFiles, touchedVersions, versions, waitForFiles,
+  checkSquares, COLOURS, eventually, GUTTER, litRows, pickOption, pickView, pixel, pointAtNothing, readPixels, rgb, rowPlace, selectedShas, setUp,
+  THEMES, title, together, touchedVersions, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -154,7 +154,7 @@ together('two groups of repositories', () => {
     });
     // Two copies in one group share its slot; its half has 2 whole px in the view of bars.
     const [whole, half] = [slot - gap, slot / 2 - gap];
-    const [older, south, east] = ['removed', 'added', 'accent'];
+    const [older, south, east] = ['removed', 'added', 'ext1'];
     const sizes = {
       'app.mjs': [[older, 0, whole], [south, slot, half], [east, 1.5 * slot, half]],
       'east.html': [[east, slot, whole]],
@@ -200,10 +200,10 @@ together('two groups of repositories', () => {
     const { mock, page, problems } = await open(t, { address });
     await waitForFiles(page, GROUPS);
     const legend = () => page.locator('.legend > span').evaluateAll((items) => items.map((item) => [item.textContent, getComputedStyle(item.firstChild).backgroundColor]));
-    const [removed, added, accent, ext2, muted] = ['rgb(255, 107, 107)', 'rgb(63, 185, 80)', 'rgb(77, 163, 255)', 'rgb(220, 203, 20)', 'rgb(125, 125, 125)'];
-    assert.deepEqual(await legend(), [['1: north', removed], ['2: south', added], ['2: east', accent], ['identyczne', muted]]);
+    const [removed, added, ext1, ext2, muted] = ['removed', 'added', 'ext1', 'ext2', 'muted'].map((role) => rgb(COLOURS.dark[role]));
+    assert.deepEqual(await legend(), [['1: north', removed], ['2: south', added], ['2: east', ext1], ['identyczne', muted]]);
     await groupButton(page, 'garden', 1).click();
-    await eventually(legend, [['1: garden', removed], ['1: north', accent], ['2: south', added], ['2: east', ext2], ['identyczne', muted]]);
+    await eventually(legend, [['1: garden', removed], ['1: north', ext1], ['2: south', added], ['2: east', ext2], ['identyczne', muted]]);
     // The colours of the bars are the same as in the legend.
     const colours = await page.locator('.file').filter({ has: page.locator('.part:nth-of-type(3)') }).first().locator('.part')
       .evaluateAll((parts) => parts.map((part) => getComputedStyle(part).backgroundColor));
@@ -220,13 +220,21 @@ together('two groups of repositories', () => {
     assert.deepEqual(problems, []);
   });
 
-  test('the colours of the pressed buttons are those of the groups', async (t) => {
+  test('a pressed button has a frame in the colour of its group, and the text of every one says that it can be clicked', async (t) => {
     const { page } = await open(t, { address });
     await waitForFiles(page, GROUPS);
-    const look = (repo, group) => groupButton(page, repo, group).evaluate((button) => [getComputedStyle(button).backgroundColor, getComputedStyle(button).color]);
-    assert.deepEqual(await look('north', 1), ['rgb(255, 107, 107)', 'rgb(0, 0, 0)']);
-    assert.deepEqual(await look('south', 2), ['rgb(63, 185, 80)', 'rgb(0, 0, 0)']);
-    assert.deepEqual(await look('south', 1), ['rgb(0, 0, 0)', 'rgb(125, 125, 125)']);
+    const [bg, accent, removed, added] = ['bg', 'accent', 'removed', 'added'].map((role) => rgb(COLOURS.dark[role]));
+    const look = (repo, group) => groupButton(page, repo, group).evaluate((button) => {
+      const { color, backgroundColor, outlineStyle, outlineWidth, outlineColor, outlineOffset } = getComputedStyle(button);
+      return [color, backgroundColor, ...(outlineStyle === 'none' ? [] : [`${outlineStyle} ${outlineWidth} ${outlineOffset}`, outlineColor])];
+    });
+    assert.deepEqual(await look('north', 1), [accent, bg, 'solid 2px -2px', removed]);
+    assert.deepEqual(await look('south', 2), [accent, bg, 'solid 2px -2px', added]);
+    for (const [repo, group] of [['north', 2], ['south', 1], ['garden', 1], ['garden', 2]]) assert.deepEqual(await look(repo, group), [accent, bg]);
+    // Between the two there is a slash, which is not one of the things to choose from.
+    assert.deepEqual(new Set(await page.locator('.groups').allTextContents()), new Set(['1/2']));
+    assert.deepEqual(await page.locator('.groups').first().evaluate((group) => [...group.children].map(({ tagName, ariaHidden }) => [tagName, ariaHidden])),
+      [['BUTTON', null], ['SPAN', 'true'], ['BUTTON', null]]);
   });
 
   test('a click on a version changes it in the group', async (t) => {
@@ -354,7 +362,7 @@ together('groups that are loading', () => {
     await page.locator('.file').first().waitFor();
     assert.deepEqual(await labels(page), all);
     assert.deepEqual([await progress(page), await status(page)], [Math.round((8 / 9) * 100), 'porównuję… 8 z 9'], 'the last history is on its way');
-    assert.equal(await page.locator('.progress').evaluate((line) => getComputedStyle(line).backgroundColor), 'rgb(77, 163, 255)');
+    assert.equal(await page.locator('.progress').evaluate((line) => getComputedStyle(line).backgroundColor), rgb(COLOURS.dark.fg));
     await eventually(() => progress(page), null);
     assert.equal(await status(page), '');
     assert.deepEqual(problems, []);
@@ -484,21 +492,26 @@ together('groups and what is new', () => {
   test('files and versions of the open member stand out together', async (t) => {
     const { page, problems } = await open(t, { address });
     await waitForFiles(page, GROUPS);
-    await eventually(async () => {
-      await versions(page).nth(1).hover();
-      const result = await touchedFiles(page);
-      await pointAtNothing(page);
-      return result;
-    }, [0]);
+    await versions(page).nth(1).hover();
+    await eventually(() => litRows(page, 'files'), [0]);
     await versions(page).nth(2).hover();
-    assert.deepEqual(await touchedFiles(page), [0, 3, 5]);
+    assert.deepEqual(await litRows(page, 'files'), [0, 3, 5]);
     const { x, y } = await rowPlace(page, 0);
     await page.mouse.move(x + 300, y);
+    assert.deepEqual([await litRows(page, 'files'), await litRows(page, 'versions'), await touchedVersions(page)], [[0], [1, 2], []]);
+    // White bars belong to the commits of the member whose list is open.
+    await page.mouse.click(x + 300, y);
     assert.deepEqual(await touchedVersions(page), [1, 2]);
     await repoButton(page, 'north').click();
     await versions(page).filter({ hasText: 'North begins' }).waitFor();
-    await page.mouse.move(x + 300, y);
     await eventually(() => touchedVersions(page), [0, 1], 'now those of the other member');
+    assert.deepEqual([await litRows(page, 'files'), await litRows(page, 'versions')], [[], []]);
+    await page.mouse.move(x + 300, y);
+    assert.deepEqual([await litRows(page, 'versions'), await touchedVersions(page)], [[0, 1], [0, 1]]);
+    // Without a comparison this is another place, where nothing is picked.
+    await groupButton(page, 'north', 1).click();
+    await waitForFiles(page, 'North changes');
+    assert.deepEqual([await touchedVersions(page), await litRows(page, 'versions')], [[], []]);
     assert.deepEqual(problems, []);
   });
 
@@ -511,17 +524,17 @@ together('groups and what is new', () => {
     };
     await page.mouse.click(...await place(1));
     const check = async (heights, message) => {
-      const checkBoth = ([file, version]) => checkSquares(page, {
-        files: { rows: [0, 1, 2, 3], height: heights.file, picked: [1], pointed: file },
-        versions: { rows: [0, 1, 2], height: heights.version, picked: [0], pointed: version },
+      const checkBoth = (files, others) => checkSquares(page, {
+        files: { rows: [0, 1, 2, 3], height: heights.file, picked: [1], lit: files },
+        versions: { rows: [0, 1, 2], height: heights.version, picked: [0], lit: others },
       }, message);
-      for (const index of [1, 2]) { // picked, and only pointed at
+      for (const [index, others] of [[1, []], [0, [1, 2]], [3, [2]]]) { // picked but not from here, and only pointed at
         await page.mouse.move(...await place(index));
-        await checkBoth([index, null]);
+        await checkBoth([index], others);
       }
-      for (const index of [0, 1]) {
+      for (const [index, files] of [[0, []], [1, [0]], [2, [0, 3]]]) {
         await versions(page).nth(index).hover();
-        await checkBoth([null, index]);
+        await checkBoth(files, [index]);
       }
     };
     for (const [key, times, height] of [['0', 1, 6], ['-', 4, 2], ['+', 28, 30]]) {
@@ -542,17 +555,17 @@ together('groups and what is new', () => {
     const { width, pixels } = await readPixels(page, { x: x + GUTTER.files, y, width: 20, height: 7 * 14 });
     return (index) => Array.from({ length: 14 }, (_, line) => pixels[(index * 14 + line) * width]);
   }
-  const [bg, removed, added, accent, muted] = [0, 0xff6b6b, 0x3fb950, 0x4da3ff, 0x7d7d7d];
+  const [bg, removed, added, ext1, muted] = ['bg', 'removed', 'added', 'ext1', 'muted'].map((role) => pixel(COLOURS.dark[role]));
   const lines = (...counts) => counts.flatMap(([count, colour]) => Array(count).fill(colour));
 
   test('what is painted: a whole slot, and one bar twice as high in the place of two', async (t) => {
     const column = await columnsOf(t);
-    assert.deepEqual(column(1), lines([6, bg], [5, accent], [3, bg]));
+    assert.deepEqual(column(1), lines([6, bg], [5, ext1], [3, bg]));
     assert.deepEqual(column(3), lines([10, muted], [4, bg]));
   });
 
   test('what is painted: halves of a slot with a gap between them', { todo: 'their heights are not whole px, so they touch' }, async (t) => {
     const column = await columnsOf(t);
-    assert.deepEqual(column(0), lines([5, removed], [1, bg], [2, added], [1, bg], [2, accent], [3, bg]));
+    assert.deepEqual(column(0), lines([5, removed], [1, bg], [2, added], [1, bg], [2, ext1], [3, bg]));
   });
 });

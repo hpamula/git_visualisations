@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkSquares, selectedShas, setUp, subjectOf, title, together, versions, waitForFiles } from './browser.mjs';
+import { checkSquares, COLOURS, rgb, selectedShas, setUp, subjectOf, title, together, versions, waitForFiles } from './browser.mjs';
 
 const shared = setUp();
 const shasOf = (mock, id) => mock.repos.get(id).versions().versions.map((version) => version.sha);
@@ -9,7 +9,7 @@ const refreshed = (page) => page.locator('.refresh span').filter({ hasText: /^st
 const returnToTab = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 const isRefresh = (request) => request.endsWith('/refresh');
 
-// The lists have no frame around what has the focus: the second square of the row is lit instead, and its bar is white.
+// The lists have no frame around what has the focus: only the second square of the row is lit, and its bar stays as it is.
 async function checkPlaceOfFocus(page, view) {
   const { kind, index, isPicked, isInSight, outlines, bars } = await page.evaluate(() => {
     const element = document.activeElement;
@@ -25,9 +25,9 @@ async function checkPlaceOfFocus(page, view) {
       bars: [...row.querySelectorAll('.part')].map((part) => getComputedStyle(part).backgroundColor),
     };
   });
-  assert.deepEqual([isInSight, outlines, new Set(bars)], [true, Array(3).fill('none'), new Set(bars.length ? ['rgb(232, 232, 232)'] : [])], kind);
+  assert.deepEqual([isInSight, outlines, bars.includes(rgb(COLOURS.dark.fg))], [true, Array(3).fill('none'), false], kind);
   const height = view === 'bars' ? 5 : { files: 'a file with a name', versions: 'a version with a name' }[kind];
-  await checkSquares(page, { [kind]: { rows: [index], height, picked: isPicked ? [index] : [], pointed: index } }, 'the focus');
+  await checkSquares(page, { [kind]: { rows: [index], height, picked: isPicked ? [index] : [], lit: [index] } }, 'the focus');
 }
 
 together('behaviour', () => {
@@ -146,7 +146,7 @@ together('behaviour', () => {
     await page.locator('.file').first().click();
     await page.locator('.repos button').first().focus();
     const seen = new Set();
-    for (let i = 0; i < 70; i += 1) {
+    for (let i = 0; i < 100; i += 1) {
       await page.keyboard.press('Tab');
       const { kind, outline } = await page.evaluate(() => {
         const element = document.activeElement;

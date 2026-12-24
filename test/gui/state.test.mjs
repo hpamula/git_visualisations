@@ -9,7 +9,7 @@ import { largest, orders } from '../../public/scale.mjs';
 import { strings } from '../../public/strings.mjs';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  eventually, pickOption, pointAtNothing, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
+  checkMarks, eventually, litRows, pickOption, pointAtNothing, rowPlace, selectedShas, setUp, title, together, touchedVersions, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -45,7 +45,6 @@ const hash = (page) => page.evaluate(() => location.hash);
 const pointedText = (page) => page.locator('.pointed > :first-child').textContent();
 const paths = (page) => page.locator('.file').evaluateAll((rows) => rows.map((row) => row.ariaLabel.replace(/^[+−~] |, .*$/g, '')));
 const shasOf = (mock, id) => mock.repos.get(id).versions().versions.map(({ sha }) => sha);
-const touched = (page, list) => page.locator(`${list} .touched`).count();
 const progress = (page) => page.locator('.progress').evaluate((line) => (line.checkVisibility() ? line.style.width : null));
 const returnToTab = (page) => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
@@ -326,13 +325,13 @@ together('answers that fail', () => {
     await page.mouse.down();
     await page.mouse.up();
     await pointAtNothing(page);
-    assert.equal(await touched(page, '.versions'), 3);
+    assert.deepEqual(await touchedVersions(page), [0, 1, 2]);
     mock.fail('/north/files', 500, 'internal');
     await repoButton(page, 'north').click();
     await title(page).getByText('błąd serwera').waitFor();
     await eventually(() => versions(page).count(), 3);
     await wait(page);
-    assert.equal(await touched(page, '.versions'), 0);
+    assert.deepEqual(await touchedVersions(page), []);
     assert.deepEqual(problems, []);
   });
 
@@ -484,9 +483,9 @@ together('the history and the order by changes', () => {
     await page.reload();
     await waitForFiles(page, 'Hostile');
     await versions(page).nth(2).hover();
-    assert.equal(await touched(page, '.files'), 0);
+    assert.deepEqual(await litRows(page, 'files'), []);
     await release();
-    await eventually(() => touched(page, '.files'), 4);
+    await eventually(async () => (await litRows(page, 'files')).length, 4);
     assert.match(await pointedText(page), /5 zmienionych plików/);
     assert.deepEqual(problems, []);
   });
@@ -499,42 +498,34 @@ together('marks and texts', () => {
     const { x, y } = await rowPlace(page, 10);
     await page.mouse.click(x + 300, y);
     await pointAtNothing(page);
-    // Where the marks are and where they should be, in px from the top of the list.
-    const marks = (list, row) => page.locator(list).evaluate((element, selector) => {
-      const { clientHeight, scrollHeight, nextElementSibling } = element;
-      const rows = [...element.querySelectorAll(selector)];
-      const places = rows.flatMap((one, index) => (one.classList.contains('touched') ? [Math.round((index / rows.length) * (clientHeight - 2))] : []));
-      return {
-        marks: [...nextElementSibling.children].map((mark) => mark.offsetTop),
-        expected: scrollHeight > clientHeight ? [...new Set(places)] : [],
-      };
-    }, row);
-    const arePlaced = async (list, row) => {
-      const { marks: actual, expected } = await marks(list, row);
-      return actual.length > 0 && String(actual) === String(expected);
-    };
-    await eventually(() => arePlaced('.versions', '.version'), true);
+    await eventually(async () => (await touchedVersions(page)).length > 0, true);
+    const picked = await touchedVersions(page);
+    const frames = () => page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+    await checkMarks(page, 'versions', { picked });
     await page.getByText('skróty', { exact: true }).click();
-    await eventually(() => arePlaced('.versions', '.version'), true, 'less room for the list');
+    await frames(); // the observer of the size runs with the next one
+    await checkMarks(page, 'versions', { picked }, 'less room for the list');
     await page.setViewportSize({ width: 1440, height: 700 });
-    await eventually(() => arePlaced('.versions', '.version'), true, 'a lower window');
+    await frames();
+    await checkMarks(page, 'versions', { picked }, 'a lower window');
 
     // Rows of another height may be too many for the list, or few enough.
     await page.getByText('wyczyść', { exact: true }).click();
     await repoButton(page, 'garden').click();
     await waitForFiles(page, 'Hostile');
     await page.setViewportSize({ width: 1440, height: 500 });
-    const few = () => marks('.files', '.file');
+    const marks = () => page.locator('.files + .marks > *').count();
     await versions(page).nth(2).focus();
     await page.keyboard.press('ArrowUp');
-    await eventually(() => touched(page, '.files'), 0);
+    await eventually(() => litRows(page, 'files'), []);
     await page.keyboard.press('ArrowDown');
-    await eventually(() => touched(page, '.files'), 4);
-    assert.deepEqual((await few()).marks, []);
+    await eventually(async () => (await litRows(page, 'files')).length, 4);
+    assert.equal(await marks(), 0);
     for (let i = 0; i < 24; i += 1) await page.keyboard.press('+');
-    assert.ok(await arePlaced('.files', '.file'), JSON.stringify(await few()));
+    assert.ok(await marks() > 1);
+    await checkMarks(page, 'files', { pointed: await litRows(page, 'files') }, 'higher rows');
     await page.keyboard.press('0');
-    assert.deepEqual((await few()).marks, []);
+    assert.equal(await marks(), 0);
     assert.deepEqual(problems, []);
   });
 

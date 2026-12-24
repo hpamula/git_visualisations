@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  colorOf, comparison, GUTTER, headerHeight, openGarden, openGardenComparison, pickOption, pickView, pointAtNothing, readPixels, rowPlace,
-  SCALES, setUp, together, versions, waitForFiles,
+  colorOf, COLOURS, comparison, GUTTER, headerHeight, openGarden, openGardenComparison, pickOption, pickView, pixel, pointAtNothing, readPixels,
+  rowPlace, SCALES, setUp, together, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -158,7 +158,7 @@ together('often changed files', () => {
     await pickOption(page, often);
     await pointAtNothing(page);
     const { x, y } = await page.locator('.files').boundingBox();
-    const [colour, bg] = [0x4da3ff, 0];
+    const [colour, bg] = [pixel(COLOURS.dark.ext1), pixel(COLOURS.dark.bg)];
     for (const [key, times, slot] of [['0', 1, 6], ['-', 4, 2], ['+', 28, 30]]) {
       for (let i = 0; i < times; i += 1) await page.keyboard.press(key);
       const bars = await page.locator('.file').first().locator('.part').evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().right));
