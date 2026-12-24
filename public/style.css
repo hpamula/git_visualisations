@@ -260,11 +260,15 @@ input[type='range']::-moz-range-thumb {
 }
 
 /* These can be taken back, so they stay in the colour of what can be clicked. */
+.groups button[aria-pressed='true'],
+.legend button[aria-pressed='true'] {
+  color: var(--accent);
+  cursor: pointer;
+}
+
 .groups button[aria-pressed='true'] {
   outline: 2px solid var(--removed);
   outline-offset: -2px;
-  color: var(--accent);
-  cursor: pointer;
 }
 
 .groups .second[aria-pressed='true'] {
@@ -662,7 +666,26 @@ header {
   color: var(--fg);
 }
 
-.legend span {
+.legend.types {
+  gap: 0 4px;
+}
+
+.legend button {
+  padding: 0 4px;
+}
+
+.legend button[aria-pressed='true'] {
+  outline: 2px solid var(--own);
+  outline-offset: -2px;
+}
+
+.legend button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.legend span,
+.legend button {
   overflow-wrap: anywhere;
 }
 

@@ -1,12 +1,12 @@
 // The main view: a header, and the list of files in one of two views, in one of two scales.
-import { choice, el, followPresses, visible } from './dom.mjs';
+import { button, choice, el, followPresses, visible } from './dom.mjs';
 import { compareGroups, sideColors } from './compare.mjs';
 import { colorOf, EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, factsOf, GUTTER, indentOf, nameOf, nameText, ROW } from './rows.mjs';
 import { barsOf, largest, orders, scales, unit } from './scale.mjs';
 import { placeSquares, withMarks } from './marks.mjs';
 import { createSelection } from './selection.mjs';
-import { formatDate, strings } from './strings.mjs';
+import { formatDate, formatSize, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
 
 const NAME_HEIGHT = 20; // px of a frame around a name
@@ -66,6 +66,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   let pointed = -1; // index of the file whose name is in the header
   let version = null; // { subject, details, names } of the version that is pointed at; goes before the file
   let extensions = [];
+  let types = []; // [{ color, name, button }], in the legend of one version
+  let hinted = null; // the one of them that is pointed at
   const scopes = { commits: 'changes', groups: 'all' }; // by the kind of what is shown
   let place = null; // what the scroll position belongs to
   let selectedIn = null; // the place that the picked files are from, see setPlace()
@@ -154,6 +156,13 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
 
   function showName() {
     const file = files[pointed];
+    if (hinted) {
+      const own = filesOf(hinted);
+      const size = own.reduce((sum, each) => sum + (each.size ?? 0), 0);
+      pointedName.className = '';
+      pointedName.replaceChildren(hinted.name, el('span', { class: 'size' }, `  ${strings.files(own.length)}  ${formatSize(size)}`));
+      return;
+    }
     pointedName.className = version ? 'one-line' : '';
     pointedName.replaceChildren(...(version
       ? [el('span', { class: 'subject' }, version.subject), el('span', { class: 'size' }, `  ${[...version.details, ...version.names].join('  ')}`)]
@@ -173,10 +182,14 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     list.setAttribute('aria-activedescendant', 'pointed');
   }
 
-  const tellFiles = () => onFiles({ picked: selection.paths(), pointed: pointed < 0 ? [] : [files[pointed].path] });
+  function tellFiles() {
+    const own = hinted ? filesOf(hinted) : files.slice(pointed, pointed + 1); // none for -1
+    onFiles({ picked: selection.paths(), pointed: own.map(({ path }) => path) });
+  }
 
-  // Files changed by the version that is pointed at have the second square lit, too.
-  const isTouched = ({ path }) => touched !== null && touched.has(path);
+  // Files changed by the version that is pointed at have the second square lit, too, and so do those of a type.
+  const isOf = (type, file) => colorOf(file.path, extensions) === type.color;
+  const isTouched = (file) => Boolean(touched?.has(file.path) || (hinted && isOf(hinted, file)));
   function showTouched() {
     files.forEach((file, index) => rows[index].classList.toggle('related', isTouched(file)));
     showMarks();
@@ -207,6 +220,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
       rows[index].setAttribute('aria-selected', String(isPicked));
     });
     selection.show(inOrder(shown.files));
+    showTypes();
     showMarks();
     tellFiles();
   }
@@ -226,6 +240,51 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
     range = null;
     selection.toggle(last);
     showSelection();
+  }
+
+  // ---- Types of files, in the legend: pointing at one lights its files, a click picks them all or puts them back.
+
+  const filesOf = (type) => files.filter((file) => isOf(type, file));
+
+  function hint(type) {
+    if (type === hinted) return;
+    if (type) onPoint();
+    hinted = type;
+    showName();
+    showTouched();
+    tellFiles();
+  }
+
+  function pickType(type) {
+    const paths = filesOf(type).map(({ path }) => path);
+    if (!paths.length) return;
+    const others = new Set(selection.paths()).difference(new Set(paths));
+    last = null;
+    range = null;
+    selection.replace(paths.every(selection.has) ? others : [...others, ...paths], null);
+    showSelection();
+  }
+
+  function showTypes() {
+    for (const type of types) {
+      const own = filesOf(type);
+      type.button.setAttribute('aria-pressed', String(own.length > 0 && own.every(({ path }) => selection.has(path))));
+      type.button.setAttribute('aria-disabled', String(!own.length));
+    }
+  }
+
+  function createType(color, name) {
+    const type = { color, name };
+    const leave = () => { if (hinted === type) hint(null); }; // the focus may leave one when the pointer is at another
+    type.button = button('', () => pickType(type), {
+      onpointerenter: () => hint(type),
+      onpointerleave: leave,
+      onfocus: () => { if (type.button.matches(':focus-visible')) hint(type); },
+      onblur: leave,
+    });
+    type.button.append(el('span', { class: `part ${color}` }), name);
+    type.button.style.setProperty('--own', `var(--${color})`);
+    return type;
   }
 
   // Shift and arrows pick all files from the one where it began to the one that is reached. Those that are left again
@@ -399,16 +458,20 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf, is
   function showLegend() {
     const item = (color, text) => el('span', {}, el('span', { class: `part ${color}` }), text);
     const { sides, kind } = shown;
+    hint(null);
+    legend.classList.toggle('types', kind === 'version');
     if (kind !== 'version') {
+      types = [];
       const colors = sideColors(sides);
       const name = ({ group, repo, version, isNewest }) => (kind === 'commits' ? shortSha(version.sha)
         : `${group}: ${visible(repo.name)}${isNewest ? '' : ` ${shortSha(version.sha)}`}`);
       legend.replaceChildren(...sides.map((side, index) => item(colors[index], name(side))), item('muted', strings.allIdentical));
     } else {
-      legend.replaceChildren(...(extensions.length ? [
-        ...extensions.map((extension, index) => item(EXTENSION_COLORS[index], visible(strings.extension(extension)))),
-        item('muted', strings.otherExtensions),
-      ] : []));
+      types = extensions.length ? [
+        ...extensions.map((extension, index) => createType(EXTENSION_COLORS[index], visible(strings.extension(extension)))),
+        createType('muted', strings.otherExtensions),
+      ] : [];
+      legend.replaceChildren(...types.map((type) => type.button));
     }
   }
 
