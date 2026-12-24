@@ -1,13 +1,12 @@
 // One row per file, in two views: a thin filled bar with an indent, or a frame around the file's name.
 import { el, visiblePath } from './dom.mjs';
-import { colorOf } from './extensions.mjs';
-import { parts } from './scale.mjs';
+import { sizeOf } from './scale.mjs';
 import { sizeText, strings } from './strings.mjs';
 
 export const ROW = { bars: 6, names: 24 }; // px from one row to the next; that of bars can be changed
 const MARGIN = 6; // px from the edge of a frame to the name
 const INDENT = 16; // px per directory level
-const GUTTER = 16; // px before all files, for the line that leads to a picked one; as in style.css
+export const GUTTER = 16; // px before all files, for the line that leads to a picked one; as in style.css
 const GROUP = 100; // rows
 
 export const indentOf = (file) => GUTTER + (file.path.split('/').length - 1) * INDENT;
@@ -29,45 +28,49 @@ export function nameOf(file) {
   ];
 }
 
-// The same with the size, as one text as wide as the line in the header.
-export const nameText = (file) => `${file.status ? '  ' : ''}${visiblePath(file.path)}  ${sizeText(file)}`;
+// All that is known about a file besides its name.
+export const factsOf = (file, rateText) => [
+  sizeText(file), ...(file.twin ? [strings.twin(visiblePath(file.twin))] : []), ...(rateText ? [rateText(file)] : []),
+].join('  ');
+
+// The same as one text, as wide as the line in the header.
+export const nameText = (file, rateText) => `${file.status ? '  ' : ''}${visiblePath(file.path)}  ${factsOf(file, rateText)}`;
 
 // The same as a line to copy.
 export const lineOf = (file) => {
   const sign = strings.signs[file.status];
-  return `${sign ? `${sign} ` : ''}${visiblePath(file.path)}  ${file.missing ? strings.notInVersion : sizeText(file)}`;
+  return `${sign ? `${sign} ` : ''}${visiblePath(file.path)}  ${file.missing ? strings.notInVersion : factsOf(file)}`;
 };
 
-const label = (file) => `${strings.signs[file.status] ?? ''} ${visiblePath(file.path)}, ${sizeText(file)}`.trim();
+const label = (file) => `${strings.signs[file.status] ?? ''} ${visiblePath(file.path)}, ${factsOf(file)}`.trim();
 
-// The parts of a bar stand side by side; `width` turns the value of a part into a CSS length.
-const bar = (segments, value, width) => segments.map(({ role, from, to }) => {
-  const part = el('span', { class: `part ${role}` });
-  part.style.setProperty('width', width(value(to) - value(from)));
-  return part;
-});
-
-// The bar below the first one: how often the file was changed. A frame, so that the two are told apart.
-function rateBar(file, { extensions, rateOf }) {
-  const element = el('span', { class: `part rate ${colorOf(file.path, extensions)}` });
-  element.style.setProperty('width', `calc(var(--rate) * ${rateOf(file)})`);
+// Bars of sizes are full, those of rates are frames, so that the two are told apart.
+function barElement({ at, span, color, size, rate }, value) {
+  const isRate = rate !== undefined;
+  const element = el('span', { class: `part ${color}${isRate ? ' rate' : ''}` });
+  if (at) element.style.setProperty('--at', at);
+  if (span !== 1) element.style.setProperty('--span', span);
+  element.style.setProperty('width', isRate ? `calc(var(--rate) * ${rate})` : `calc(var(--unit) * ${value(size)})`);
   return element;
 }
 
-function barRow(file, segments, value) {
-  const row = el('li', {
-    class: `file ${file.status ?? ''}`, role: 'option', 'aria-selected': 'false', 'aria-label': label(file),
-  }, ...bar(segments ?? [], value, (fraction) => `calc(var(--unit) * ${fraction})`));
+function barRow(file) {
+  const row = el('li', { class: 'file', role: 'option', 'aria-selected': 'false', 'aria-label': label(file) });
   row.style.setProperty('--start', `${indentOf(file)}px`);
   return row;
 }
 
-// The name lies over the bar.
-function nameRow(file, segments, value) {
-  const name = el('div', { class: 'name' }, ...nameOf(file));
-  name.style.setProperty('left', `${MARGIN + indentOf(file)}px`);
-  if (!segments) name.append(el('span', { class: 'unknown' }, strings.noContent));
-  return el('li', { class: 'file' }, ...bar(segments ?? [], value, (fraction) => `${fraction * 100}%`), name);
+// Texts lie over the bars, one in each slot: the name, then what `linesOf` tells.
+function nameRow(file, lines) {
+  const place = (element, at) => {
+    element.style.setProperty('left', `${MARGIN + indentOf(file)}px`);
+    if (at) element.style.setProperty('--at', at);
+    return element;
+  };
+  const name = place(el('div', { class: 'name' }, ...nameOf(file)), 0);
+  if (!file.copies && sizeOf(file) === null) name.append(el('span', { class: 'unknown' }, strings.noContent));
+  const others = lines.flatMap((text, index) => (text ? [place(el('div', { class: 'name fact' }, text), index + 1)] : []));
+  return el('li', { class: 'file' }, name, ...others);
 }
 
 // Measures texts in a font of a fixed width; only characters from outside ASCII may differ in it.
@@ -85,12 +88,13 @@ export function createRuler(font) {
   };
 }
 
-// The room taken by the longest name in its row, in px.
-function longestName(files, ruler) {
+// The room taken by the longest text in its row, in px.
+function longestName(files, linesOf, ruler) {
   let longest = 0;
   for (const file of files) {
-    const extra = (file.status ? 2 : 0) + (parts(file) ? 0 : 2 + strings.noContent.length);
-    const width = ruler.width(visiblePath(file.path)) + extra * ruler.column;
+    const extra = (file.status ? 2 : 0) + (!file.copies && sizeOf(file) === null ? 2 + strings.noContent.length : 0);
+    const name = ruler.width(visiblePath(file.path)) + extra * ruler.column;
+    const width = Math.max(name, ...linesOf(file).map((text) => ruler.width(text)));
     longest = Math.max(longest, Math.ceil(MARGIN + indentOf(file) + width));
   }
   return longest;
@@ -99,20 +103,18 @@ function longestName(files, ruler) {
 // Rows come in groups, and the browser skips the work for groups out of sight (content-visibility),
 // so that thousands of files appear at once and names still can be searched with the browser's own search.
 // A skipped group has no known width, hence --longest.
-// With `rateOf` every row has two bars, and `rateText` is written on the second one next to names.
-export function createRows(view, files, { extensions, value, ruler, rateOf, rateText }) {
-  const create = view === 'bars' ? barRow : nameRow;
-  const rows = files.map((file) => create(file, parts(file, colorOf(file.path, extensions)), value));
-  if (rateOf) {
-    files.forEach((file, index) => {
-      rows[index].append(rateBar(file, { extensions, rateOf }));
-      if (view !== 'names') return;
-      const text = el('div', { class: 'name second' }, rateText(file));
-      text.style.setProperty('left', `${MARGIN + indentOf(file)}px`);
-      rows[index].append(text);
-    });
-  }
-  const longest = view === 'names' ? longestName(files, ruler) : 0;
+// `bars` are those of each file, see barsOf(); `linesOf` gives the texts below the name of a file.
+export function createRows(view, files, { bars, value, ruler, linesOf }) {
+  const rows = files.map((file, index) => {
+    const row = view === 'bars' ? barRow(file) : nameRow(file, linesOf(file));
+    const drawn = bars[index].filter(({ size }) => size !== null);
+    row.prepend(...drawn.map((bar) => barElement(bar, value)));
+    // Where the line leads that comes from the edge to a picked file: to the middle of its first bar.
+    const [{ at, span } = { at: 0, span: 1 }] = drawn;
+    if (view === 'bars' && at + span !== 1) row.style.setProperty('--line', at + (span - 1) / 2);
+    return row;
+  });
+  const longest = view === 'names' ? longestName(files, linesOf, ruler) : 0;
   const groups = [];
   for (let start = 0; start < rows.length; start += GROUP) {
     const members = rows.slice(start, start + GROUP);

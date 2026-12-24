@@ -106,7 +106,7 @@ class Repository {
       if (!(await this.#isKnown([sha]))) return null;
       const tree = await this.#tree(sha);
       await this.#loadSizes([sha], tree, signal);
-      return { sha, files: sortByPath(tree).map((file) => ({ path: file.path, size: this.#sizeOf(file) })) };
+      return { sha, files: sortByPath(tree).map((file) => ({ path: file.path, id: file.oid, size: this.#sizeOf(file) })) };
     });
   }
 

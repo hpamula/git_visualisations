@@ -23,18 +23,28 @@ export function formatSize(bytes) {
   return Number(kilobytes) < 1024 ? `${kilobytes} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 }
 
-// The size of a file; in a comparison of a changed one, both sizes.
-export function sizeText({ status, size, fromSize, toSize }) {
+// The size of a file; in a comparison, those of its copies in group 1 and in group 2.
+export function sizeText({ size, status, copies }) {
   const text = (bytes) => (bytes === null ? strings.noContent : formatSize(bytes));
-  if (!status) return text(size);
-  if (status === 'changed') return `${text(fromSize)} → ${text(toSize)}`;
-  return text(status === 'removed' ? fromSize : toSize);
+  if (!copies) return text(size);
+  if (status === 'same') return `${text(copies[0].size)}, ${strings.identical}`;
+  return byGroup(copies, (copy) => `${text(copy.size)}${copy.name ? ` ${copy.name}` : ''}`);
 }
+
+// Texts about copies of one file: ' + ' within a group, an arrow from group 1 to group 2.
+export const byGroup = (copies, text) => [1, 2]
+  .map((group) => copies.filter((copy) => copy.group === group).map(text).join(' + '))
+  .filter(Boolean).join(' → ');
 
 export const strings = {
   loading: 'wczytuję…',
+  comparing: (done, all) => `porównuję… ${done} z ${all}`,
 
   repos: 'repozytoria',
+  groups: 'porównaj grupy',
+  groupsTitle: 'porównanie grup repo',
+  inGroup: (repo, group) => `${repo}, grupa ${group}`,
+  otherGroup: (group) => `wskaż jeszcze repo w grupie ${group}`,
   noRepos: 'w konfiguracji nie ma żadnego repo',
   versions: 'wersje',
   noVersions: 'to repo nie ma jeszcze żadnej wersji',
@@ -63,8 +73,8 @@ export const strings = {
     ext3: 'rozszerzenie 3',
     ext4: 'rozszerzenie 4',
     ext5: 'rozszerzenie 5',
-    added: 'dodane',
-    removed: 'usunięte',
+    added: 'grupa 2, nowsze',
+    removed: 'grupa 1, starsze',
   },
   colorOf: (color, theme) => `${color}, motyw ${theme}`,
   sliders: ['odcień', 'nasycenie', 'jasność'],
@@ -101,11 +111,22 @@ export const strings = {
   added: (n) => `+${count(n, 'dodany', 'dodane', 'dodanych')}`,
   removed: (n) => `−${count(n, 'usunięty', 'usunięte', 'usuniętych')}`,
   changed: (n) => `~${count(n, 'zmieniony', 'zmienione', 'zmienionych')}`,
+  onlyIn: (group, n) => `tylko w grupie ${group}: ${n}`,
+  different: (n) => `różne: ${n}`,
+  same: (n) => `identyczne: ${n}`,
+  identical: 'identyczny',
+  allIdentical: 'identyczne',
+  twin: (path) => `taka sama treść: ${path}`,
   signs: { added: '+', removed: '−', changed: '~', same: '' },
   // `isComplete` is false when the size of some file is unknown.
-  repoSize: (sizes) => `całe repo: ${sizes.map(({ bytes, isComplete }) =>
+  repoSize: (sizes, isMany = false) => `${isMany ? 'razem' : 'całe repo'}: ${sizes.map(({ bytes, isComplete }) =>
     `${isComplete ? '' : 'co najmniej '}${formatSize(bytes)}`).join(' → ')}`,
-  rate: ({ changed, existed }) => `zmieniany w ${existed ? Number(((changed / existed) * 100).toFixed(1)) : 0}% commitów (${changed} z ${existed})`,
+  // Copies of one file, each with { changed, existed }.
+  rate: (copies) => {
+    const percent = ({ changed, existed }) => `${existed ? Number(((changed / existed) * 100).toFixed(1)) : 0}%`;
+    const numbers = ({ changed, existed }) => `${changed} z ${existed}`;
+    return `zmieniany w ${byGroup(copies, percent)} commitów (${byGroup(copies, numbers)})`;
+  },
   touchedFiles: (n) => count(n, 'zmieniony plik', 'zmienione pliki', 'zmienionych plików'),
   unknownSizes: (n) => `bez znanej wielkości: ${count(n, 'plik', 'pliki', 'plików')}, brak treści w klonie`,
   largest: (bytes) => `największy plik: ${formatSize(bytes)}`,

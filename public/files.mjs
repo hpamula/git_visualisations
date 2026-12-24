@@ -1,11 +1,12 @@
 // The main view: a header, and the list of files in one of two views, in one of two scales.
 import { choice, el, followPresses, visible } from './dom.mjs';
-import { EXTENSION_COLORS } from './extensions.mjs';
-import { createRows, createRuler, indentOf, nameOf, nameText, ROW } from './rows.mjs';
-import { largest, orders, parts, scales, unit } from './scale.mjs';
+import { compareGroups, sideColors } from './compare.mjs';
+import { colorOf, EXTENSION_COLORS } from './extensions.mjs';
+import { createRows, createRuler, factsOf, GUTTER, indentOf, nameOf, nameText, ROW } from './rows.mjs';
+import { barsOf, largest, orders, scales, sizeOf, unit } from './scale.mjs';
 import { withMarks } from './marks.mjs';
 import { createSelection } from './selection.mjs';
-import { formatDate, sizeText, strings } from './strings.mjs';
+import { formatDate, strings } from './strings.mjs';
 import { shortSha } from './versions.mjs';
 
 const HEIGHT = { default: 6, min: 2, max: 30 }; // px from one bar to the next
@@ -39,36 +40,37 @@ function rememberedChoice(name, caption, options, onPick) {
   return { element, value: () => picked };
 }
 
-// The size of a whole version: { bytes, isComplete }. `side` is the name of the field with a file's size.
-function totalSize(files, side) {
-  const sizes = files.map((file) => file[side]);
+// The size of whole versions together: { bytes, isComplete }.
+function totalSize(sides) {
+  const sizes = sides.flatMap(({ files }) => files.map(({ size }) => size));
   return { bytes: sizes.reduce((sum, size) => sum + size, 0), isComplete: !sizes.includes(null) };
 }
 
 // `onDisplay` is told about every change of the view, the scale and the height of bars, `onPoint` when the
 // pointer or a key comes to a file. `onFiles` gets the paths whose commits are of interest: of the file that
-// is pointed at, or else of those picked.
-export function createView(element, { onDisplay, onPoint, onFiles }) {
-  let shown = null; // { files, comparison, versions } on the screen; the versions from the newest
-  let history = null; // which commits changed which files, once it is known
+// is pointed at, or else of those picked. `historyOf` tells which commits of a repository changed which files,
+// null when it is not known yet.
+export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) {
+  let shown = null; // { files, sides, kind } on the screen, see show()
   let isRated = false; // whether rows have the second bar, with the frequency of changes
   let touched = null; // paths changed by the version that is pointed at
   let files = []; // those of them that are in the list
   let rows = []; // their elements
-  let bars = []; // { indent, value } of each, in the view of bars
+  let bars = []; // of each file, see barsOf()
+  let max = null; // the largest size in the list
   let pointed = -1; // index of the file whose name is in the header
   let version = null; // { subject, details } of the version that is pointed at; goes before the file
   let extensions = [];
-  let scope = 'changes';
+  const scopes = { commits: 'changes', groups: 'all' }; // by the kind of what is shown
   let place = null; // what the scroll position belongs to
-  let selectedIn = null; // the repository that the picked files are from
+  let selectedIn = null; // the place that the picked files are from, see setPlace()
   let notice = '';
   let loading = false;
 
   const what = el('div', { class: 'what' });
   const status = el('span', { class: 'status', role: 'status' });
   const scopeChoice = choice(strings.scope, Object.entries(strings.scopes), (value) => {
-    scope = value;
+    scopes[shown.kind] = value;
     showFiles();
     toTop();
   });
@@ -102,23 +104,34 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
       el('div', { class: 'title' }, el('div', { class: 'left' }, what, status), options),
       facts),
     pointedLine);
+  const progress = el('div', { class: 'progress', hidden: '' });
   const list = el('div', { class: 'files', tabindex: '0' });
   const marked = withMarks(list);
 
-  // From one row to the next, in px.
+  // From one row to the next, in px. A row has a slot for every bar, see barsOf().
   function step() {
-    const height = ROW[list.dataset.view];
-    if (!isRated) return height;
-    return list.dataset.view === 'bars' ? 2 * height + 2 : 2 * height;
+    const slots = (shown?.kind === 'version' ? 1 : 2) * (isRated ? 2 : 1);
+    return slots * ROW[list.dataset.view] + (slots > 1 && list.dataset.view === 'bars' ? 2 : 0);
   }
 
-  const countsOf = (file) => shown.versions.map((sha) => history.counts(sha, file.path)).find(({ existed }) => existed)
-    ?? { changed: 0, existed: 0 };
-  const rateOf = (file) => {
-    const { changed, existed } = countsOf(file);
-    return existed ? changed / existed : 0;
+  const countsOf = (file, { side }) => {
+    const { repo, version } = shown.sides[side];
+    return historyOf(repo.id).counts(version.sha, file.path);
   };
-  const rateText = (file) => strings.rate(countsOf(file));
+  const shareOf = ({ changed, existed }) => (existed ? changed / existed : 0);
+  const copiesOf = (file) => file.copies ?? [{ side: 0, group: 1 }];
+  // Of one copy, or else the highest one of all.
+  const rateOf = (file, copy) => Math.max(...(copy ? [copy] : copiesOf(file)).map((one) => shareOf(countsOf(file, one))));
+  const rateText = (file, copies = copiesOf(file)) =>
+    strings.rate(copies.map((copy) => ({ group: copy.group, ...countsOf(file, copy) })));
+  const factsText = (file) => factsOf(file, isRated ? rateText : undefined);
+  // The texts below the name of a file, one for every other slot of its row.
+  function linesOf(file) {
+    if (!file.copies) return isRated ? [rateText(file)] : [];
+    const rates = [1, 2].map((group) => file.copies.filter((copy) => copy.group === group))
+      .map((copies) => (copies.length ? rateText(file, copies) : ''));
+    return [factsOf(file), ...(isRated ? rates : [])];
+  }
   const inOrder = (all) => orders[isRated || orderChoice.value() !== 'frequency' ? orderChoice.value() : 'directories'](all, rateOf);
 
   function setHeight(height) {
@@ -134,7 +147,7 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
     pointedName.className = version ? 'one-line' : '';
     pointedName.replaceChildren(...(version
       ? [el('span', { class: 'subject' }, version.subject), el('span', { class: 'size' }, `  ${version.details.join('  ')}`)]
-      : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${sizeText(file)}${isRated ? `  ${rateText(file)}` : ''}`)] : []));
+      : file ? [...nameOf(file), el('span', { class: 'size' }, `  ${factsText(file)}`)] : []));
   }
 
   // Shows the name of a file in the header and marks its bar; -1 for none.
@@ -223,44 +236,50 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
     point(-1);
   }
 
-  // The two bars have a unit each. Frequencies are always drawn in a linear scale.
+  // Sizes and rates have a unit each. Rates are always drawn in a linear scale.
   function fit() {
-    list.style.setProperty('--unit', `${unit(bars, list.clientWidth)}px`);
-    const rates = isRated ? files.map((file) => ({ indent: indentOf(list.dataset.view === 'bars' ? file : { path: '' }), value: rateOf(file) })) : [];
-    list.style.setProperty('--rate', `${unit(rates, list.clientWidth)}px`);
+    const indents = files.map((file) => (list.dataset.view === 'bars' ? indentOf(file) : GUTTER));
+    const share = (valueOf) => {
+      const drawn = bars.flatMap((own, index) => own.map((bar) => ({ indent: indents[index], value: valueOf(bar) })));
+      return `${unit(drawn, list.clientWidth)}px`;
+    };
+    list.style.setProperty('--unit', share(({ size }) => valueOf(size ?? 0)));
+    list.style.setProperty('--rate', share(({ rate }) => rate ?? 0));
   }
+  const valueOf = (size) => scales[scaleChoice.value()](size, max);
   new ResizeObserver(fit).observe(list);
 
   function showFiles() {
-    const { files: all, comparison } = shown;
+    const { files: all, sides, kind } = shown;
+    const scope = scopes[kind];
     const view = viewChoice.value();
     const before = files[pointed]?.path;
     point(-1);
-    isRated = orderChoice.value() === 'frequency' && history !== null;
-    files = inOrder(comparison && scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
-    const max = largest(files);
-    const value = (size) => scales[scaleChoice.value()](size, max);
+    isRated = orderChoice.value() === 'frequency' && sides.every(({ repo }) => historyOf(repo.id));
+    files = inOrder(scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
+    max = largest(files);
     scopeChoice.set(scope);
     largestText.textContent = max === null ? '' : strings.largest(max);
-    const unknown = all.filter((file) => !parts(file)).length; // as the size of the repository, also of those not listed
+    const unknown = all.filter((file) => sizeOf(file) === null).length; // as the size of the repository, also of those not listed
     unknownText.textContent = unknown ? strings.unknownSizes(unknown) : '';
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
 
     list.className = `files ${view}`;
-    list.classList.toggle('rated', isRated);
+    list.classList.toggle('compared', kind !== 'version');
     list.dataset.view = view;
     list.style.setProperty('--step', `${step()}px`);
     const ruler = createRuler(getComputedStyle(list).font);
-    const created = createRows(view, files, { extensions, value, ruler, rateOf: isRated && rateOf, rateText });
+    const colors = sideColors(sides);
+    bars = files.map((file) => barsOf(file, { color: colorOf(file.path, extensions), colors, rateOf: isRated && rateOf }));
+    const created = createRows(view, files, { bars, value: valueOf, ruler, linesOf });
     rows = created.rows;
     list.replaceChildren(...created.groups);
     showSelection();
     showTouched();
 
     pointedLine.hidden = view !== 'bars';
+    fit();
     if (view !== 'bars') {
-      bars = [];
-      fit();
       list.removeAttribute('role');
       list.removeAttribute('aria-label');
       list.removeAttribute('aria-multiselectable');
@@ -269,9 +288,7 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', strings.fileList);
     list.setAttribute('aria-multiselectable', 'true');
-    bars = files.map((file) => ({ indent: indentOf(file), value: value(parts(file)?.at(-1).to ?? 0) }));
-    fit();
-    room.textContent = '0'.repeat(Math.max(0, ...files.map((file) => ruler.columns(nameText(file) + (isRated ? `  ${rateText(file)}` : '')))));
+    room.textContent = '0'.repeat(Math.max(0, ...files.map((file) => ruler.columns(nameText(file, isRated ? rateText : undefined)))));
     if (before !== undefined) point(files.findIndex((file) => file.path === before));
   }
 
@@ -331,24 +348,54 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
     reveal(index);
   });
 
-  function show(allFiles, versions, repo, title, details) {
-    const comparison = versions.length > 1;
-    const nextPlace = comparison ? `${repo} compare` : repo;
-    layout();
-    loading = false;
-    status.textContent = notice;
-    shown = { files: allFiles, comparison, versions: versions.map(({ sha }) => sha) };
-    what.className = comparison ? 'what pair' : 'what';
-    what.replaceChildren(...title);
-    facts.replaceChildren(...details, largestText, unknownText, empty, legend);
-    options.hidden = false;
-    scopeChoice.element.hidden = !comparison;
-    showFiles();
-    if (place !== nextPlace) toTop();
-    place = nextPlace;
+  // What stands for the colours: extensions, or the sides of a comparison.
+  function showLegend() {
+    const item = (color, text) => el('span', {}, el('span', { class: `part ${color}` }), text);
+    const { sides, kind } = shown;
+    if (kind !== 'version') {
+      const colors = sideColors(sides);
+      const name = ({ group, repo, version }) => (kind === 'groups' ? `${group}: ${visible(repo.name)}` : shortSha(version.sha));
+      legend.replaceChildren(...sides.map((side, index) => item(colors[index], name(side))), item('muted', strings.allIdentical));
+    } else {
+      legend.replaceChildren(...(extensions.length ? [
+        ...extensions.map((extension, index) => item(EXTENSION_COLORS[index], visible(strings.extension(extension)))),
+        item('muted', strings.otherExtensions),
+      ] : []));
+    }
   }
 
-  const layout = () => { if (!list.isConnected) element.replaceChildren(header, marked.element, selection.element); };
+  function titleOf(sides, kind) {
+    if (kind === 'version') return [visible(sides[0].version.subject)];
+    if (kind === 'groups') return [strings.groupsTitle]; // the legend names their members
+    const [older, newer] = sides.map(({ version }) => el('span', { class: 'side' },
+      el('span', { class: 'mono' }, shortSha(version.sha)),
+      el('span', { class: 'subject' }, visible(version.subject))));
+    return [older, el('span', {}, '→'), newer];
+  }
+
+  function detailsOf(files, sides, kind) {
+    if (kind === 'version') {
+      const [{ version }] = sides;
+      return [
+        el('span', { class: 'mono' }, shortSha(version.sha)),
+        el('span', {}, formatDate(new Date(version.time * 1000))),
+        el('span', {}, visible(version.author)),
+        el('span', {}, strings.files(files.length)),
+        el('span', {}, strings.repoSize([totalSize(sides)])),
+      ];
+    }
+    const total = (status) => files.filter((file) => file.status === status).length;
+    const isMany = kind === 'groups';
+    return [
+      el('span', { class: 'removed' }, isMany ? strings.onlyIn(1, total('removed')) : strings.removed(total('removed'))),
+      el('span', { class: 'added' }, isMany ? strings.onlyIn(2, total('added')) : strings.added(total('added'))),
+      el('span', { class: 'changed' }, isMany ? strings.different(total('changed')) : strings.changed(total('changed'))),
+      el('span', {}, strings.same(total('same'))),
+      el('span', {}, strings.repoSize([1, 2].map((group) => totalSize(sides.filter((side) => side.group === group))), isMany)),
+    ];
+  }
+
+  const layout = () => { if (!list.isConnected) element.replaceChildren(progress, header, marked.element, selection.element); };
 
   return {
     display,
@@ -372,9 +419,8 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
       showName();
     },
 
-    // Which commits changed which files; null when it is not known yet.
-    setHistory(next) {
-      history = next;
+    // To be called when historyOf() has something new to tell.
+    historyChanged() {
       if (shown && orderChoice.value() === 'frequency') showFiles();
     },
 
@@ -384,46 +430,51 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
       showTouched();
     },
 
-    // Files stay picked for as long as the repository is the same.
-    setRepo(repo) {
-      if (repo !== selectedIn) selection.clear();
-      selectedIn = repo;
+    // Files stay picked for as long as the place is the same: a repository, or groups of them.
+    setPlace(name) {
+      if (name !== selectedIn) selection.clear();
+      selectedIn = name;
     },
 
     // The most popular extensions, from the first. Comes before the first list of files.
     setExtensions(ranked) {
       extensions = ranked;
-      const item = (color, text) => el('span', {}, el('span', { class: `part ${color}` }), text);
-      legend.replaceChildren(...(ranked.length ? [
-        ...ranked.map((extension, index) => item(EXTENSION_COLORS[index], visible(strings.extension(extension)))),
-        item('muted', strings.otherExtensions),
-      ] : []));
     },
 
-    showVersion(repo, version, files) {
-      show(files, [version], repo, [visible(version.subject)], [
-        el('span', { class: 'mono' }, shortSha(version.sha)),
-        el('span', {}, formatDate(new Date(version.time * 1000))),
-        el('span', {}, visible(version.author)),
-        el('span', {}, strings.files(files.length)),
-        el('span', {}, strings.repoSize([totalSize(files, 'size')])),
-      ]);
+    // Shows one version, or two groups of them compared; group 1 comes first.
+    // sides: [{ group: 1 | 2, repo: { id, name }, version, files: { path, id, size }[] }]
+    show(sides) {
+      const kind = sides.length === 1 ? 'version' : sides.every(({ repo }) => repo === sides[0].repo) ? 'commits' : 'groups';
+      const nextPlace = kind === 'groups' ? kind : `${sides[0].repo.id} ${kind}`;
+      layout();
+      loading = false;
+      progress.hidden = true;
+      status.textContent = notice;
+      let all = sides[0].files;
+      if (kind !== 'version') {
+        // The name of the repository goes with a file only where the group does not tell it.
+        const nameless = sides.map(({ group }) => sides.filter((side) => side.group === group).length === 1);
+        all = compareGroups(sides);
+        for (const { copies } of all) for (const copy of copies) if (!nameless[copy.side]) copy.name = visible(sides[copy.side].repo.name);
+      }
+      shown = { files: all, sides, kind };
+      what.className = kind === 'commits' ? 'what pair' : 'what';
+      what.replaceChildren(...titleOf(sides, kind));
+      showLegend();
+      facts.replaceChildren(...detailsOf(all, sides, kind), largestText, unknownText, empty, legend);
+      options.hidden = false;
+      scopeChoice.element.hidden = kind === 'version';
+      showFiles();
+      if (place !== nextPlace) toTop();
+      place = nextPlace;
     },
 
-    showComparison(repo, older, newer, files) {
-      const side = (version) => el('span', { class: 'side' },
-        el('span', { class: 'mono' }, shortSha(version.sha)),
-        el('span', { class: 'subject' }, visible(version.subject)));
-      const total = (status) => files.filter((file) => file.status === status).length;
-      show(files, [newer, older], repo, [side(older), el('span', {}, '→'), side(newer)], [
-        el('span', { class: 'added' }, strings.added(total('added'))),
-        el('span', { class: 'removed' }, strings.removed(total('removed'))),
-        el('span', { class: 'changed' }, strings.changed(total('changed'))),
-        el('span', {}, strings.repoSize([
-          totalSize(files.filter((file) => file.status !== 'added'), 'fromSize'),
-          totalSize(files.filter((file) => file.status !== 'removed'), 'toSize'),
-        ])),
-      ]);
+    // How far a comparison of groups has come; it may go on when files are already shown.
+    showProgress(done, all) {
+      progress.hidden = done === all;
+      progress.style.setProperty('width', `${(done / all) * 100}%`);
+      if (done < all) status.textContent = strings.comparing(done, all);
+      else if (!loading) status.textContent = notice;
     },
 
     // The files on the screen stay until the new ones arrive.
@@ -443,6 +494,7 @@ export function createView(element, { onDisplay, onPoint, onFiles }) {
     showMessage(text) {
       layout();
       loading = false;
+      progress.hidden = true;
       shown = null;
       place = null;
       status.textContent = text;
