@@ -14,29 +14,27 @@ const RETRY_INTERVAL = 10_000; // ms, for asking again about sizes that were not
 const RETRIES = 3;
 const LATEST = 'latest'; // stands in the address for the tip of the default branch
 
+// Versions are chosen by their sha, the newest one always as LATEST: so it is followed when new ones come.
 const state = {
   repos: [],
-  repo: null,
-  versions: [],
-  latest: null, // sha
-  selected: [], // one or two shas (LATEST until the list arrives), in the order of picking
-  refreshedAt: null,
-  notice: '',
+  repo: null, // whose versions are listed; null while the password is asked for
+  selected: [LATEST], // one or two versions, in the order of picking
   groups: new Map(), // repo id -> { group: 1 | 2, sha }, for comparing groups of repositories
+  gone: new Set(), // ids of repositories whose chosen version is not there any more
 };
 
 // ---- Panel
 
 const repoBox = el('div', { class: 'repos', role: 'group', 'aria-label': strings.repos });
-const groupsNote = el('div', { class: 'note', hidden: '' });
+const groupsNote = el('div', { class: 'note', role: 'status', hidden: '' });
 const refreshButton = button(strings.refresh, () => refreshAll({ asked: true }));
 const refreshStatus = el('span', { role: 'status' });
 const refreshRow = el('div', { class: 'refresh', hidden: '' }, refreshButton, refreshStatus);
 const sizesNote = el('div', { class: 'note', hidden: '' });
 const versionList = createVersionList(
-  (sha, join) => select(pick(state.selected, sha, join)),
+  (sha, join) => select(pick(selectedShas(), sha, join)),
   (version) => {
-    const paths = version ? historyOf(state.repo.id)?.pathsOf(version.sha) ?? null : null;
+    const paths = version ? historyOf(state.repo.id, version.sha)?.pathsOf(version.sha) ?? null : null;
     if (paths) version.details.push(strings.touchedFiles(paths.size));
     view.showVersionName(version);
     view.mark(paths);
@@ -65,6 +63,7 @@ const view = createView(document.getElementById('view'), {
     markVersions();
   },
   historyOf,
+  isHistoryComing: (id) => histories.get(id)?.isComing ?? false,
 });
 versionList.setDisplay(view.display());
 
@@ -135,9 +134,8 @@ function readAddress() {
 }
 
 function writeAddress(method) {
-  const names = state.selected.map((sha) => (sha === state.latest ? LATEST : sha));
   let hash = `#repo=${encodeURIComponent(state.repo.id)}`;
-  if (names.length && names.join() !== LATEST) hash += `&v=${names.join()}`;
+  if (state.selected.join() !== LATEST) hash += `&v=${state.selected.join()}`;
   for (const group of [1, 2]) {
     const members = membersOf(group).map(({ id }) => {
       const { sha } = state.groups.get(id);
@@ -177,136 +175,177 @@ function markRepos() {
 
 const membersOf = (group) => state.repos.filter(({ id }) => state.groups.get(id)?.group === group);
 const isComparingGroups = () => [1, 2].every((group) => membersOf(group).length);
-const selectionIn = (repo) => (isComparingGroups() && state.groups.has(repo.id) ? [state.groups.get(repo.id).sha] : [LATEST]);
+const onScreen = () => (isComparingGroups() ? state.repos.filter(({ id }) => state.groups.has(id)) : [state.repo]);
+const selectionIn = (repo) => [state.groups.get(repo.id)?.sha ?? LATEST];
+const isOpen = (repo) => repo === state.repo && Boolean(known.get(repo.id)?.latest || asking.has(repo.id));
+const listedInsteadOf = (repo) => (isComparingGroups() && !state.groups.has(repo.id) ? membersOf(2)[0] : repo);
 
+// The open repository joins with the version that is chosen in its list.
 function toggleGroup(repo, group) {
-  const known = state.groups.get(repo.id);
-  if (known?.group === group) state.groups.delete(repo.id);
-  else state.groups.set(repo.id, { group, sha: known?.sha ?? LATEST });
-  groupsChanged('pushState');
-}
-
-function groupsChanged(method) {
-  if (isComparingGroups() && !state.groups.has(state.repo.id)) {
-    openRepo(membersOf(2)[0], selectionIn(membersOf(2)[0]), method);
-    return;
-  }
-  if (isComparingGroups()) {
-    const [sha] = selectionIn(state.repo);
-    state.selected = [sha === LATEST ? state.latest ?? LATEST : sha];
-    versionList.setSelected(state.selected);
-  }
-  markRepos();
-  writeAddress(method);
-  showFiles();
-  refreshAll();
+  const { group: previous, sha = LATEST } = state.groups.get(repo.id) ?? {};
+  const isChosen = repo === state.repo && state.selected.length === 1;
+  if (previous === group) state.groups.delete(repo.id);
+  else state.groups.set(repo.id, { group, sha: isChosen ? state.selected[0] : sha });
+  const listed = listedInsteadOf(state.repo);
+  goTo(listed, isComparingGroups() ? selectionIn(listed) : state.selected, 'pushState');
 }
 
 // A repository from outside the groups ends their comparison.
 function pickRepo(repo) {
-  if (repo === state.repo && state.latest) return;
+  if (isOpen(repo)) return;
   if (isComparingGroups() && !state.groups.has(repo.id)) state.groups.clear();
-  openRepo(repo, selectionIn(repo), 'pushState');
+  goTo(repo, selectionIn(repo), 'pushState');
 }
 
-async function openRepo(repo, selected, method = 'replaceState') {
-  cancel('versions', 'sizes');
-  if (!isComparingGroups()) cancel('files');
-  Object.assign(state, { repo, versions: [], latest: null, selected, refreshedAt: null, notice: '' });
-  document.title = `${visible(repo.name)} · git-visualisations`;
+// Shows a repository, or the comparison of groups that it belongs to. A comparison that is on the screen stays there
+// when another member opens its list.
+function goTo(repo, selected, method) {
+  const isNew = !isOpen(repo);
+  state.repo = repo;
+  state.selected = selected;
+  state.gone.clear();
+  if (isNew) {
+    cancel('sizes');
+    sizesNote.hidden = true;
+    document.title = `${visible(repo.name)} · git-visualisations`;
+    versionList.setVersions([]);
+    if (!isComparingGroups()) {
+      forget(repo.id);
+      showMessage(strings.loading);
+    }
+  }
+  for (const { id } of onScreen()) if (known.has(id)) settle(id);
   markRepos();
   writeAddress(method);
-  versionList.setVersions([]);
-  sizesNote.hidden = true;
-  showRefreshStatus();
+  if (isNew && known.has(repo.id)) showVersions({ reveal: true });
+  else versionList.setSelected(selectedShas());
   markVersions();
-  if (!isComparingGroups()) shownKey = null;
-  if (shownKey === null) view.showMessage(strings.loading);
-  if (await loadVersions()) refreshAll();
+  showRefreshStatus();
+  showFiles();
+  versionsOf(repo.id).then(() => { if (repo === state.repo) refreshAll(); }, (error) => onError(error, () => {}));
 }
 
-async function loadVersions() {
-  const { id } = state.repo;
-  try {
-    applyVersions(await newest('versions', (signal) => api.versions(id, signal)));
-    loadSizes();
-    return true;
-  } catch (error) {
-    onError(error, (text) => {
-      if (state.versions.length) refreshStatus.textContent = text;
-      else view.showMessage(text);
-    });
-    return false;
+// ---- Versions
+
+const known = new Map(); // repo id -> { versions, latest, refreshedAt, shas }, what the server told last
+const asking = new Map(); // repo id -> a promise, until the versions come
+
+const versionsOf = (id) => (known.has(id) ? Promise.resolve() : asking.get(id) ?? askForVersions(id));
+
+// Only the newest answer counts, and who asked before waits for it, too.
+function askForVersions(id) {
+  const answer = api.versions(id).then((data) => ({ data }), (error) => ({ error })).then(({ data, error }) => {
+    if (asking.get(id) !== answer) {
+      if (asking.has(id) || known.has(id)) return asking.get(id);
+      throw new DOMException('Nobody needs it any more', 'AbortError');
+    }
+    asking.delete(id);
+    if (error) throw error;
+    versionsCame(id, data);
+    return null;
+  });
+  asking.set(id, answer);
+  return answer;
+}
+
+function forget(id) {
+  known.delete(id);
+  asking.delete(id);
+}
+
+function versionsCame(id, { versions, defaultSha, refreshedAt }) {
+  const before = known.get(id);
+  const latest = versions.some(({ sha }) => sha === defaultSha) ? defaultSha : versions[0]?.sha ?? null;
+  const isListed = id === state.repo.id;
+  // A comparison of two versions stays with them.
+  if (isListed && before?.latest && state.selected.length > 1) state.selected = selectedShas();
+  known.set(id, { versions, latest, refreshedAt, shas: versions.map(({ sha }) => sha).join() });
+  settle(id);
+  writeAddress('replaceState');
+  if (isListed) {
+    showVersions({ reveal: !before?.versions.length });
+    showRefreshStatus();
   }
 }
 
-// What is known about every repository that was needed so far: id -> { versions, latest }.
-const known = new Map();
-
-const latestOf = ({ versions, defaultSha }) =>
-  (versions.some(({ sha }) => sha === defaultSha) ? defaultSha : versions[0]?.sha ?? null);
-
-async function loadKnown(id, signal) {
-  const data = await api.versions(id, signal);
-  known.set(id, { versions: data.versions, latest: latestOf(data) });
+// What was chosen by sha, once the versions are known: the newest one becomes LATEST, and so does one that is gone.
+function settle(id) {
+  const { versions, latest } = known.get(id);
+  const shas = new Set(versions.map(({ sha }) => sha));
+  const settled = (chosen) => {
+    const present = chosen.filter((sha) => sha === LATEST || shas.has(sha));
+    if (present.length < chosen.length) state.gone.add(id);
+    return present.length ? [...new Set(present.map((sha) => (sha === latest ? LATEST : sha)))] : [LATEST];
+  };
+  const member = state.groups.get(id);
+  if (member) [member.sha] = settled([member.sha]);
+  if (id === state.repo.id) state.selected = settled(state.selected);
 }
 
-function applyVersions(data) {
-  const reveal = !state.versions.length;
-  const before = state.selected.join();
-  const present = new Set(data.versions.map((version) => version.sha));
-  const latest = latestOf(data);
+const selectedShas = () => state.selected.map((sha) => (sha === LATEST ? known.get(state.repo.id)?.latest ?? sha : sha));
 
-  // Whoever is looking at the newest version moves on to the new newest one.
-  const following = state.selected.length === 1 && state.selected[0] === state.latest;
-  const wanted = following ? [LATEST] : state.selected;
-  const chosen = [...new Set(wanted.map((sha) => (sha === LATEST ? latest : sha)))].filter((sha) => present.has(sha));
-
-  state.versions = data.versions;
-  state.latest = latest;
-  state.selected = chosen.length || !latest ? chosen : [latest];
-  if (wanted.some((sha) => sha !== LATEST && !present.has(sha))) state.notice = strings.versionGone;
-  else if (state.selected.join() !== before) state.notice = '';
-  state.refreshedAt = data.refreshedAt;
-  known.set(state.repo.id, { versions: state.versions, latest });
-
-  versionList.setVersions(state.versions);
-  versionList.setSelected(state.selected, { reveal });
+function showVersions(options) {
+  versionList.setVersions(known.get(state.repo.id).versions);
+  versionList.setSelected(selectedShas(), options);
   loadHistory(state.repo.id);
-  showRefreshStatus();
-  writeAddress('replaceState');
+  loadSizes();
+}
+
+function select(shas) {
+  const { latest } = known.get(state.repo.id);
+  const chosen = isComparingGroups() ? shas.slice(-1) : shas;
+  state.selected = chosen.map((sha) => (sha === latest ? LATEST : sha));
+  if (state.groups.has(state.repo.id) && chosen.length === 1) [state.groups.get(state.repo.id).sha] = state.selected;
+  state.gone.clear();
+  versionList.setSelected(chosen);
+  writeAddress('pushState');
   showFiles();
 }
 
-// Which commits changed which files. Asked for again only when there are other commits.
-const histories = new Map(); // repo id -> { key, history }, the history is null until it comes
+// ---- Which commits changed which files
+
+const histories = new Map(); // repo id -> { shas, history, isComing, answer }, the history is null until it comes
 let filesOfInterest = { picked: [], pointed: [] }; // paths
 
-function historyOf(id) {
-  return histories.get(id)?.history ?? null;
+// Only a history that goes as far as this commit: new commits come before the history that tells about them.
+function historyOf(id, sha) {
+  const history = histories.get(id)?.history;
+  return history?.knows(sha) ? history : null;
 }
 
 function markVersions() {
-  const history = state.repo ? historyOf(state.repo.id) : null;
+  const history = histories.get(state.repo?.id)?.history;
   const commitsOf = (paths) => history?.commitsOf(paths) ?? new Set();
   versionList.mark({ picked: commitsOf(filesOfInterest.picked), pointed: commitsOf(filesOfInterest.pointed) });
 }
 
-async function loadHistory(id) {
-  const key = known.get(id).versions.map(({ sha }) => sha).join();
-  if (histories.get(id)?.key === key) return histories.get(id).loaded;
-  const entry = { key, history: historyOf(id) };
+// Asks again only when there are other commits, or when the last answer was an error. Until the new history comes, or
+// when it does not, the previous one is used.
+function loadHistory(id) {
+  const { shas } = known.get(id);
+  const last = histories.get(id);
+  if (last?.shas === shas) return last.answer;
+  const entry = { shas, history: last?.history ?? null, isComing: true };
   histories.set(id, entry);
-  entry.loaded = api.history(id).then((data) => {
-    entry.history = createHistory(data);
-    if (histories.get(id) !== entry) return;
-    view.historyChanged();
-    markVersions();
-  }).catch((error) => {
-    if (histories.get(id) === entry) histories.delete(id);
-    onError(error, () => {}); // only an addition: files are shown without it
-  });
-  return entry.loaded;
+  entry.answer = readHistory(id, entry);
+  return entry.answer;
+}
+
+async function readHistory(id, entry) {
+  let failure = null;
+  try {
+    entry.history = createHistory(await api.history(id));
+  } catch (error) {
+    failure = error;
+    entry.shas = null;
+  }
+  entry.isComing = false;
+  if (histories.get(id) !== entry) return;
+  if (failure) onError(failure, () => {}); // only an addition: files are shown without it
+  if (!state.repo) return;
+  view.historyChanged();
+  markVersions();
+  versionList.pointAgain();
 }
 
 // The bars of versions. In a clone without file contents, opening a version brings its files, and then the
@@ -336,19 +375,6 @@ function loadMissingSizes() {
   if ([...opened].some((sha) => withoutSize.has(sha))) loadSizes();
 }
 
-function select(selected) {
-  const member = isComparingGroups() && state.groups.get(state.repo.id);
-  if (member) {
-    selected = selected.slice(-1);
-    member.sha = selected[0] === state.latest ? LATEST : selected[0];
-  }
-  state.selected = selected;
-  state.notice = '';
-  versionList.setSelected(selected);
-  writeAddress('pushState');
-  showFiles();
-}
-
 // ---- Refreshing
 
 const refreshStarted = new Map(); // repo id -> time
@@ -356,56 +382,55 @@ const refreshing = new Set(); // repo ids
 const refreshFailed = new Set(); // repo ids
 
 function showRefreshStatus() {
-  const { id } = state.repo;
+  const repos = onScreen();
+  const failed = repos.filter(({ id }) => refreshFailed.has(id)).map(({ name }) => visible(name));
+  const { versions = [], refreshedAt = null } = known.get(state.repo.id) ?? {};
+  const failure = isComparingGroups() ? `${strings.refreshFailed}: ${failed.join(', ')}` : strings.refreshFailed;
+  const time = refreshedAt !== null ? strings.refreshedAt(new Date(refreshedAt))
+    : versions.length || failed.length ? strings.neverRefreshed : '';
   refreshRow.hidden = false;
-  const known = state.refreshedAt === null ? strings.neverRefreshed : strings.refreshedAt(new Date(state.refreshedAt));
-  refreshStatus.textContent = refreshing.has(id) ? strings.refreshing
-    : refreshFailed.has(id) ? `${strings.refreshFailed}, ${known}`
-      : state.versions.length || state.refreshedAt ? known : '';
+  refreshStatus.textContent = repos.some(({ id }) => refreshing.has(id)) ? strings.refreshing
+    : [failed.length ? failure : '', time].filter(Boolean).join(', ');
 }
 
 // Every repository that is on the screen.
 function refreshAll(options) {
-  const repos = isComparingGroups() ? state.repos.filter(({ id }) => state.groups.has(id)) : [state.repo];
-  for (const repo of repos) refresh(repo, options);
+  if (state.repo) for (const { id } of onScreen()) refresh(id, options);
 }
 
-async function refresh(repo, { asked = false } = {}) {
-  if (!repo || refreshing.has(repo.id)) return;
-  if (!asked && Date.now() - (refreshStarted.get(repo.id) ?? -Infinity) < REFRESH_INTERVAL) return;
+async function refresh(id, { asked = false } = {}) {
+  if (refreshing.has(id)) return;
+  if (!asked && Date.now() - (refreshStarted.get(id) ?? -Infinity) < REFRESH_INTERVAL) return;
 
-  refreshStarted.set(repo.id, Date.now());
-  refreshing.add(repo.id);
+  refreshStarted.set(id, Date.now());
+  refreshing.add(id);
   showRefreshStatus();
-  let failure = null;
-  try {
-    await api.refresh(repo.id);
-  } catch (error) {
-    failure = error;
-  }
-  refreshing.delete(repo.id);
-  if (failure && failure.status !== 401) refreshFailed.add(repo.id);
-  else refreshFailed.delete(repo.id);
+  const failure = await api.refresh(id).then(() => null, (error) => error);
+  refreshing.delete(id);
+  refreshFailed.delete(id);
   if (!state.repo) return;
   if (failure?.status === 401) {
     askForPassword();
     return;
   }
-  if (state.repo.id !== repo.id) {
-    if (failure || !isComparingGroups() || !state.groups.has(repo.id)) return;
-    try {
-      await loadKnown(repo.id);
-    } catch (error) {
-      onError(error, () => {});
-      return;
-    }
-    if (isComparingGroups()) showFiles();
+  if (failure) refreshFailed.add(id);
+  if (!onScreen().some((repo) => repo.id === id)) {
+    if (!failure) forget(id); // asked for again when it is needed
     return;
   }
   showRefreshStatus();
-  // Without the remote the local data still work, so a list that is missing is asked for anyway.
-  if (!failure || !state.versions.length) await loadVersions();
-  else if (shownKey === null) showFiles();
+  if (!failure) {
+    try {
+      await askForVersions(id);
+    } catch (error) {
+      onError(error, () => refreshFailed.add(id));
+      if (!state.repo) return;
+      showRefreshStatus();
+    }
+  }
+  // Without the remote the local data still work, so what is missing is asked for anyway.
+  if (known.has(id)) loadHistory(id);
+  showFiles();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -424,79 +449,92 @@ function loadExtensions() {
   return extensions;
 }
 
-let shownKey = null; // what is on the screen or on its way; null when it should be asked for again
-let askedKey = null;
+let shownKey = null; // of the files that are on the screen or on their way, null when there are none
+let isPartial = false; // some of their sizes are missing, so they should be asked for again
 let retries = 0;
 
+// A text in place of files.
+function showMessage(text) {
+  cancel('files');
+  shownKey = null;
+  view.showMessage(text);
+}
+
+const about = (repo, text) => (isComparingGroups() ? strings.about([visible(repo.name)], text) : text);
+
+function showNotice() {
+  const repos = onScreen().filter(({ id }) => state.gone.has(id)).map(({ name }) => visible(name));
+  view.setNotice(!repos.length ? '' : isComparingGroups() ? strings.about(repos, strings.versionGone) : strings.versionGone);
+}
+
 // What is to be shown: [{ group, repo, sha }], from group 1. Two versions of one repository are compared as
-// two groups of one member. A sha is null while the versions of the repository are not known.
+// two groups of one member. A sha is null when the versions of the repository are not known, or when it has none.
 function wantedSides() {
   if (isComparingGroups()) {
     return [1, 2].flatMap((group) => membersOf(group).map((repo) => {
       const { sha } = state.groups.get(repo.id);
-      const { versions, latest } = known.get(repo.id) ?? { versions: [], latest: null };
-      return { group, repo, sha: versions.some((version) => version.sha === sha) ? sha : latest };
+      return { group, repo, sha: sha === LATEST ? known.get(repo.id)?.latest ?? null : sha };
     }));
   }
   // The list goes from the newest, with every child before its parents.
-  const [newer, older] = state.versions.filter((version) => state.selected.includes(version.sha));
-  if (older) return [{ group: 1, repo: state.repo, sha: older.sha }, { group: 2, repo: state.repo, sha: newer.sha }];
-  return newer ? [{ group: 1, repo: state.repo, sha: newer.sha }] : [];
+  const shas = selectedShas();
+  const [newer, older] = known.get(state.repo.id)?.versions.filter(({ sha }) => shas.includes(sha)) ?? [];
+  const side = (group, version) => ({ group, repo: state.repo, sha: version?.sha ?? null });
+  return older ? [side(1, older), side(2, newer)] : [side(1, newer)];
 }
 
-const keyOf = (sides) => sides.map(({ group, repo, sha }) => [group, repo.id, sha].join(':')).join();
-
 async function showFiles() {
-  view.setNotice(state.notice);
+  showNotice();
   view.setPlace(isComparingGroups() ? 'groups' : state.repo.id);
-  let sides = wantedSides();
-  if (!sides.length) {
-    cancel('files');
-    shownKey = null;
-    view.showMessage(strings.noVersions);
+  const sides = wantedSides();
+  const unknown = sides.filter(({ repo }) => !known.has(repo.id));
+  const empty = sides.find(({ repo, sha }) => sha === null && known.has(repo.id));
+  if (empty) {
+    showMessage(about(empty.repo, strings.noVersions));
     return;
   }
-
-  if (keyOf(sides) === shownKey) return;
-  if (keyOf(sides) !== askedKey) retries = 0;
-  askedKey = keyOf(sides);
-  shownKey = askedKey;
+  const key = sides.map(({ group, repo, sha }) => [group, repo.id, sha].join(':')).join();
+  if (key === shownKey && !isPartial) return;
+  if (key !== shownKey) retries = 0;
+  shownKey = unknown.length ? null : key;
+  isPartial = false;
   view.showLoading();
 
   // A comparison of groups shows how far it is: the versions, the files and the history of every member.
-  const steps = isComparingGroups() ? 3 * sides.length : 0;
-  let done = 0;
+  let done = sides.length - unknown.length;
+  const showProgress = () => { if (isComparingGroups()) view.showProgress(done, 3 * sides.length); };
+  showProgress();
   try {
     await newest('files', async (signal) => {
-      const step = async (work) => {
-        const result = await work;
+      const step = async (repo, work) => {
+        const result = await work.catch((error) => {
+          signal.throwIfAborted();
+          throw Object.assign(error, { repo });
+        });
         signal.throwIfAborted();
         done += 1;
-        if (steps) view.showProgress(done, steps);
+        showProgress();
         return result;
       };
-      if (steps) view.showProgress(0, steps);
+      if (unknown.length) {
+        await Promise.all(unknown.map(({ repo }) => step(repo, versionsOf(repo.id))));
+        showFiles();
+        return;
+      }
 
-      await Promise.all(sides.map(({ repo }) => step(known.has(repo.id) ? null : loadKnown(repo.id, signal))));
-      sides = wantedSides();
-      askedKey = keyOf(sides);
-      shownKey = askedKey;
-      const empty = sides.find(({ sha }) => sha === null);
-      if (empty) throw new ApiError(404, 'not_found');
-
-      const past = Promise.allSettled(steps ? sides.map(({ repo }) => step(loadHistory(repo.id))) : []);
-      const lists = Promise.all(sides.map(({ repo, sha }) => step(api.files(repo.id, sha, signal))));
+      const past = Promise.allSettled(sides.map(({ repo }) => step(repo, loadHistory(repo.id))));
+      const lists = Promise.all(sides.map(({ repo, sha }) => step(repo, api.files(repo.id, sha, signal))));
       const [answers] = await Promise.all([lists, loadExtensions()]);
       signal.throwIfAborted();
-      view.show(sides.map(({ group, repo, sha }, index) => ({
-        group, repo, version: known.get(repo.id).versions.find((version) => version.sha === sha), files: answers[index].files,
-      })));
-      if (steps) view.showProgress(done, steps);
+      view.show(sides.map(({ group, repo, sha }, index) => {
+        const { versions, latest } = known.get(repo.id);
+        return { group, repo, version: versions.find((version) => version.sha === sha), isNewest: sha === latest, files: answers[index].files };
+      }));
 
       // Sizes may be missing because the server is still fetching them or is offline: ask again, first
       // a few times after a while, later with every refresh.
-      if (answers.some(({ files }) => files.some(({ size }) => size === null))) {
-        shownKey = null;
+      isPartial = answers.some(({ files }) => files.some(({ size }) => size === null));
+      if (isPartial) {
         retries += 1;
         if (retries <= RETRIES) retryTimer = setTimeout(showFiles, RETRY_INTERVAL);
       } else {
@@ -506,20 +544,17 @@ async function showFiles() {
       await past;
     });
   } catch (error) {
-    if (error.name !== 'AbortError') shownKey = null;
-    onError(error, view.showMessage);
+    onError(error, (text) => showMessage(about(error.repo, text)));
   }
 }
 
 // ---- Start and password
 
 function askForPassword() {
-  cancel('versions', 'files', 'sizes');
-  refreshStarted.clear();
-  refreshFailed.clear();
+  cancel('files', 'sizes');
+  shownKey = null;
   state.repo = null;
-  known.clear();
-  histories.clear();
+  for (const memory of [known, asking, histories, refreshStarted, refreshFailed]) memory.clear();
   repoBox.replaceChildren();
   groupsNote.hidden = true;
   refreshRow.hidden = true;
@@ -548,28 +583,17 @@ async function start() {
     view.showMessage(strings.noRepos);
     return true;
   }
-  await openAddress();
+  openAddress();
   return true;
 }
 
-addEventListener('hashchange', () => {
-  if (!state.repo) return;
-  openAddress();
-});
+addEventListener('hashchange', () => { if (state.repo) openAddress(); });
 
-async function openAddress() {
+function openAddress() {
   const address = readAddress();
   state.groups = address.groups;
-  const isOutside = isComparingGroups() && !state.groups.has(address.repo.id);
-  const repo = isOutside ? membersOf(2)[0] : address.repo;
-  const selected = isComparingGroups() ? selectionIn(repo) : address.selected;
-  if (repo !== state.repo || !state.latest) await openRepo(repo, selected);
-  else {
-    markRepos();
-    state.selected = selected;
-    state.notice = '';
-    applyVersions({ versions: state.versions, defaultSha: state.latest, refreshedAt: state.refreshedAt });
-  }
+  const repo = listedInsteadOf(address.repo);
+  goTo(repo, isComparingGroups() ? selectionIn(repo) : address.selected, 'replaceState');
 }
 
 start();

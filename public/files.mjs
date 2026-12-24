@@ -3,7 +3,7 @@ import { choice, el, followPresses, visible } from './dom.mjs';
 import { compareGroups, sideColors } from './compare.mjs';
 import { colorOf, EXTENSION_COLORS } from './extensions.mjs';
 import { createRows, createRuler, factsOf, GUTTER, indentOf, nameOf, nameText, ROW } from './rows.mjs';
-import { barsOf, largest, orders, scales, sizeOf, unit } from './scale.mjs';
+import { barsOf, largest, orders, scales, unit } from './scale.mjs';
 import { placeSquares, withMarks } from './marks.mjs';
 import { createSelection } from './selection.mjs';
 import { formatDate, strings } from './strings.mjs';
@@ -49,11 +49,15 @@ function totalSize(sides) {
 
 // `onDisplay` is told about every change of the view, the scale and the height of bars, `onPoint` when the
 // pointer or a key comes to a file. `onFiles` gets { picked, pointed }, the paths of files whose commits are of
-// interest, after every change. `historyOf` tells which commits of a repository changed which files, null when
-// it is not known yet.
-export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) {
+// interest, after every change. `historyOf` gives the history of a repository up to a commit, null without it;
+// then `isHistoryComing` tells whether to wait for it.
+export function createView(element, { onDisplay, onPoint, onFiles, historyOf, isHistoryComing }) {
   let shown = null; // { files, sides, kind } on the screen, see show()
-  let isRated = false; // whether rows have the second bar, with the frequency of changes
+  let next = null; // the sides to be shown when their histories come, see showNext()
+  let order = 'directories'; // of the list on the screen
+  let isRated = false; // whether rows have the second bar, with the frequency of changes: only in the order by it
+  let histories = []; // of the sides, for the second bar
+  let withoutHistory = []; // names of repositories, when the order by changes is chosen and cannot be had
   let touched = null; // paths changed by the version that is pointed at
   let files = []; // those of them that are in the list
   let rows = []; // their elements
@@ -65,11 +69,13 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
   const scopes = { commits: 'changes', groups: 'all' }; // by the kind of what is shown
   let place = null; // what the scroll position belongs to
   let selectedIn = null; // the place that the picked files are from, see setPlace()
+  let message = null; // a text in place of files
+  let isLoading = false;
+  let steps = { done: 0, all: 0 }; // of a comparison of groups
   let notice = '';
-  let loading = false;
 
   const what = el('div', { class: 'what' });
-  const status = el('span', { class: 'status', role: 'status' });
+  const status = el('span', { class: 'status', role: 'status', 'data-room': strings.loading });
   const scopeChoice = choice(strings.scope, Object.entries(strings.scopes), (value) => {
     scopes[shown.kind] = value;
     showFiles();
@@ -82,7 +88,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
     onDisplay(display());
   }, 'bars');
   const orderChoice = rememberedChoice('order', strings.order, strings.orders, () => {
-    showFiles();
+    next ??= shown.sides;
+    showNext();
     toTop();
   });
   const scaleChoice = rememberedChoice('scale', strings.scale, strings.scales, () => {
@@ -120,10 +127,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
     placeSquares(list, list.dataset.view === 'bars' ? slots() * ROW.bars - 1 : NAME_HEIGHT);
   }
 
-  const countsOf = (file, { side }) => {
-    const { repo, version } = shown.sides[side];
-    return historyOf(repo.id).counts(version.sha, file.path);
-  };
+  const countsOf = (file, { side }) => histories[side].counts(shown.sides[side].version.sha, file.path);
   const shareOf = ({ changed, existed }) => (existed ? changed / existed : 0);
   const copiesOf = (file) => file.copies ?? [{ side: 0, group: 1 }];
   // Of one copy, or else the highest one of all.
@@ -139,7 +143,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
       .map((copies) => (copies.length ? rateText(file, copies) : ''));
     return [factsOf(file), ...rates];
   }
-  const inOrder = (all) => orders[isRated || orderChoice.value() !== 'frequency' ? orderChoice.value() : 'directories'](all, rateOf);
+  const inOrder = (all) => orders[order](all, rateOf);
 
   function setHeight(height) {
     ROW.bars = Math.min(Math.max(height, HEIGHT.min), HEIGHT.max);
@@ -260,12 +264,12 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
     const view = viewChoice.value();
     const before = files[pointed]?.path;
     point(-1);
-    isRated = orderChoice.value() === 'frequency' && sides.every(({ repo }) => historyOf(repo.id));
     files = inOrder(scope === 'changes' ? all.filter((file) => file.status !== 'same') : all);
     max = largest(files);
     scopeChoice.set(scope);
     largestText.textContent = max === null ? '' : strings.largest(max);
-    const unknown = all.filter((file) => sizeOf(file) === null).length; // as the size of the repository, also of those not listed
+    // As the size of the repository, also of those not listed.
+    const unknown = all.filter((file) => (file.copies ?? [file]).some(({ size }) => size === null)).length;
     unknownText.textContent = unknown ? strings.unknownSizes(unknown) : '';
     empty.textContent = files.length ? '' : all.length ? strings.noChanges : strings.noFiles;
 
@@ -359,7 +363,8 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
     const { sides, kind } = shown;
     if (kind !== 'version') {
       const colors = sideColors(sides);
-      const name = ({ group, repo, version }) => (kind === 'groups' ? `${group}: ${visible(repo.name)}` : shortSha(version.sha));
+      const name = ({ group, repo, version, isNewest }) => (kind === 'commits' ? shortSha(version.sha)
+        : `${group}: ${visible(repo.name)}${isNewest ? '' : ` ${shortSha(version.sha)}`}`);
       legend.replaceChildren(...sides.map((side, index) => item(colors[index], name(side))), item('muted', strings.allIdentical));
     } else {
       legend.replaceChildren(...(extensions.length ? [
@@ -402,6 +407,57 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
 
   const layout = () => { if (!list.isConnected) element.replaceChildren(progress, header, marked.element, selection.element); };
 
+  // What goes on, or else remarks about what is shown.
+  function showStatus() {
+    const { done, all } = steps;
+    progress.hidden = done === all;
+    if (all) progress.style.setProperty('width', `${(done / all) * 100}%`);
+    const remarks = [notice, withoutHistory.length ? strings.about(withoutHistory, strings.noHistory) : ''].filter(Boolean);
+    status.textContent = message ?? (done < all ? strings.comparing(done, all) : isLoading || next ? strings.loading : remarks.join(', '));
+  }
+
+  const lacksHistory = ({ repo, version }) => !historyOf(repo.id, version.sha);
+
+  // The order by changes waits for the history of all sides, and what was on the screen stays until then: otherwise
+  // rows would change places under the pointer. Without the history files go by directories.
+  function showNext() {
+    const isByChanges = orderChoice.value() === 'frequency';
+    const lacking = isByChanges ? next.filter(lacksHistory) : [];
+    if (!lacking.some(({ repo }) => isHistoryComing(repo.id))) {
+      const sides = next;
+      next = null;
+      withoutHistory = [...new Set(lacking.map(({ repo }) => visible(repo.name)))];
+      isRated = isByChanges && !lacking.length;
+      order = isRated || !isByChanges ? orderChoice.value() : 'directories';
+      histories = isRated ? sides.map(({ repo, version }) => historyOf(repo.id, version.sha)) : [];
+      if (sides === shown?.sides) showFiles();
+      else showSides(sides);
+    }
+    showStatus();
+  }
+
+  function showSides(sides) {
+    const kind = sides.length === 1 ? 'version' : sides.every(({ repo }) => repo === sides[0].repo) ? 'commits' : 'groups';
+    const nextPlace = kind === 'groups' ? kind : `${sides[0].repo.id} ${kind}`;
+    let all = sides[0].files;
+    if (kind !== 'version') {
+      // The name of the repository goes with a file only where the group does not tell it.
+      const nameless = sides.map(({ group }) => sides.filter((side) => side.group === group).length === 1);
+      all = compareGroups(sides);
+      for (const { copies } of all) for (const copy of copies) if (!nameless[copy.side]) copy.name = visible(sides[copy.side].repo.name);
+    }
+    shown = { files: all, sides, kind };
+    what.className = kind === 'commits' ? 'what pair' : 'what';
+    what.replaceChildren(...titleOf(sides, kind));
+    showLegend();
+    facts.replaceChildren(...detailsOf(all, sides, kind), largestText, unknownText, empty, legend);
+    options.hidden = false;
+    scopeChoice.element.hidden = kind === 'version';
+    showFiles();
+    if (place !== nextPlace) toTop();
+    place = nextPlace;
+  }
+
   return {
     display,
 
@@ -415,6 +471,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
       remember('height', ROW.bars);
       byKeys = true;
       list.scrollTop = index * step() - offset;
+      marked.draw();
       onDisplay(display());
     },
 
@@ -424,9 +481,10 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
       showName();
     },
 
-    // To be called when historyOf() has something new to tell.
+    // To be called when a history has come, or will not come.
     historyChanged() {
-      if (shown && orderChoice.value() === 'frequency') showFiles();
+      if (withoutHistory.length && !shown.sides.some(lacksHistory)) next ??= shown.sides;
+      if (next) showNext();
     },
 
     // Lets the files with these paths stand out; null for none.
@@ -437,8 +495,10 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
 
     // Files stay picked for as long as the place is the same: a repository, or groups of them.
     setPlace(name) {
-      if (name !== selectedIn) selection.clear();
+      if (name === selectedIn) return;
       selectedIn = name;
+      selection.clear();
+      tellFiles();
     },
 
     // The most popular extensions, from the first. Comes before the first list of files.
@@ -446,63 +506,47 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
       extensions = ranked;
     },
 
-    // Shows one version, or two groups of them compared; group 1 comes first.
-    // sides: [{ group: 1 | 2, repo: { id, name }, version, files: { path, id, size }[] }]
+    // Shows one version, or two groups of them compared; group 1 comes first. Goes after showLoading().
+    // sides: [{ group: 1 | 2, repo: { id, name }, version, isNewest, files: { path, id, size }[] }]
     show(sides) {
-      const kind = sides.length === 1 ? 'version' : sides.every(({ repo }) => repo === sides[0].repo) ? 'commits' : 'groups';
-      const nextPlace = kind === 'groups' ? kind : `${sides[0].repo.id} ${kind}`;
-      layout();
-      loading = false;
-      progress.hidden = true;
-      status.textContent = notice;
-      let all = sides[0].files;
-      if (kind !== 'version') {
-        // The name of the repository goes with a file only where the group does not tell it.
-        const nameless = sides.map(({ group }) => sides.filter((side) => side.group === group).length === 1);
-        all = compareGroups(sides);
-        for (const { copies } of all) for (const copy of copies) if (!nameless[copy.side]) copy.name = visible(sides[copy.side].repo.name);
-      }
-      shown = { files: all, sides, kind };
-      what.className = kind === 'commits' ? 'what pair' : 'what';
-      what.replaceChildren(...titleOf(sides, kind));
-      showLegend();
-      facts.replaceChildren(...detailsOf(all, sides, kind), largestText, unknownText, empty, legend);
-      options.hidden = false;
-      scopeChoice.element.hidden = kind === 'version';
-      showFiles();
-      if (place !== nextPlace) toTop();
-      place = nextPlace;
+      isLoading = false;
+      next = sides;
+      showNext();
     },
 
     // How far a comparison of groups has come; it may go on when files are already shown.
     showProgress(done, all) {
-      progress.hidden = done === all;
-      progress.style.setProperty('width', `${(done / all) * 100}%`);
-      if (done < all) status.textContent = strings.comparing(done, all);
-      else if (!loading) status.textContent = notice;
+      steps = { done, all };
+      showStatus();
     },
 
     // The files on the screen stay until the new ones arrive.
     showLoading() {
       layout();
-      loading = true;
-      status.textContent = strings.loading;
+      isLoading = true;
+      message = null;
+      next = null;
+      steps = { done: 0, all: 0 };
+      showStatus();
     },
 
     // A remark next to the title, for as long as it applies.
     setNotice(text) {
       notice = text;
-      if (!loading && shown) status.textContent = notice;
+      showStatus();
     },
 
     // Only a text: loading, an error, nothing to show.
     showMessage(text) {
       layout();
-      loading = false;
-      progress.hidden = true;
+      isLoading = false;
+      message = text;
+      next = null;
+      steps = { done: 0, all: 0 };
+      withoutHistory = [];
+      showStatus();
       shown = null;
       place = null;
-      status.textContent = text;
       what.replaceChildren();
       facts.replaceChildren();
       options.hidden = true;

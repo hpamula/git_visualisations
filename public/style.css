@@ -563,13 +563,21 @@ header {
 }
 
 .what:empty,
-.status:empty,
 .facts > :empty {
   display: none;
 }
 
+/* Room for the text about loading is always there, so that it does not make the title longer by a line. */
 .status {
   flex: none;
+}
+
+.status::after {
+  content: attr(data-room);
+  display: block;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
 }
 
 .options {

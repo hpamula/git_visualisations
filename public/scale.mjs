@@ -1,9 +1,9 @@
 // How a file's size becomes its bar. Pure functions.
 
-// The size of a file, in a comparison of the largest of its copies; null when some size is unknown.
+// The size of a file, in a comparison of the largest of its copies whose sizes are known; null when none is.
 export function sizeOf(file) {
-  const sizes = (file.copies ?? [file]).map(({ size }) => size);
-  return sizes.includes(null) ? null : Math.max(...sizes);
+  const sizes = (file.copies ?? [file]).map(({ size }) => size).filter((size) => size !== null);
+  return sizes.length ? Math.max(...sizes) : null;
 }
 
 // The bars of a file: [{ at, span, color, size }], with `rateOf` also [{ at, span, color, rate }]. `at` and

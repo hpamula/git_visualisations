@@ -1,6 +1,8 @@
 // Which commits changed which files, and how often. Pure functions over the answer of the server.
 
-/** `paths` and `commits` as in readFileHistory() in src/changes.mjs. */
+const KEPT = 4; // versions whose counts() are remembered
+
+/** `paths` and `commits` as in describeChanges() in src/changes.mjs. */
 export function createHistory({ paths, commits }) {
   const bySha = new Map(commits.map((commit) => [commit.sha, commit]));
   const indexes = new Map(paths.map((path, index) => [path, index]));
@@ -61,6 +63,9 @@ export function createHistory({ paths, commits }) {
   }
 
   return {
+    // New commits come before the history that tells about them.
+    knows: (sha) => bySha.has(sha),
+
     // The files that a commit added, changed or removed; for a merge, all that it brought.
     pathsOf(sha) {
       const { added = [], changed = [], removed = [] } = bySha.get(sha) ?? {};
@@ -73,7 +78,10 @@ export function createHistory({ paths, commits }) {
     // In how many commits up to this version a file existed, and in how many of those it was changed.
     // Its first commit is not a change; merges are not counted.
     counts(sha, path) {
-      if (!counted.has(sha)) counted.set(sha, count(sha));
+      if (!counted.has(sha)) {
+        if (counted.size === KEPT) counted.delete(counted.keys().next().value);
+        counted.set(sha, count(sha));
+      }
       const { changed, existed } = counted.get(sha).get(indexes.get(path)) ?? { changed: 0, existed: 0 };
       return { changed, existed };
     },

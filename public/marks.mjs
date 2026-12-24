@@ -23,21 +23,30 @@ export function placeSquares(list, height, top = 0) {
 // to do with picked rows of the other list, in the right half with the one that is pointed at.
 export function withMarks(list) {
   const strip = el('div', { class: 'marks' });
+  let places = {}; // { picked, pointed }, fractions of the length of the list
+
+  const marksOf = (kind) => {
+    const lines = new Set((places[kind] ?? []).map((place) => Math.round(place * (strip.clientHeight - 2))));
+    return [...lines].map((top) => {
+      const mark = el('span', { class: `of-${kind}` });
+      mark.style.setProperty('top', `${top}px`);
+      return mark;
+    });
+  };
+
+  // To be called also when rows get another height; the height of the list itself is watched here.
+  function draw() {
+    const isLonger = list.scrollHeight > list.clientHeight;
+    strip.replaceChildren(...(isLonger ? ['picked', 'pointed'].flatMap(marksOf) : []));
+  }
+  new ResizeObserver(draw).observe(list);
+
   return {
     element: el('div', { class: 'marked' }, list, strip),
-
-    // Places are fractions of the length of the list.
-    show(places) {
-      const isLonger = list.scrollHeight > list.clientHeight;
-      const marksOf = (kind) => {
-        const lines = new Set((places[kind] ?? []).map((place) => Math.round(place * (strip.clientHeight - 2))));
-        return [...lines].map((top) => {
-          const mark = el('span', { class: `of-${kind}` });
-          mark.style.setProperty('top', `${top}px`);
-          return mark;
-        });
-      };
-      strip.replaceChildren(...(isLonger ? ['picked', 'pointed'].flatMap(marksOf) : []));
+    draw,
+    show(next) {
+      places = next;
+      draw();
     },
   };
 }

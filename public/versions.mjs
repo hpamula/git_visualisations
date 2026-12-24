@@ -91,6 +91,7 @@ export function createVersionList(onPick, onPoint) {
     pointed?.classList.add('aimed');
     onPoint(row && nameOf(row));
   }
+  const pointAgain = () => { if (pointed) onPoint(nameOf(pointed)); };
 
   element.addEventListener('pointerover', (event) => { if (!byKeys) point(event.target.closest('.version')); });
   element.addEventListener('pointermove', (event) => {
@@ -206,6 +207,7 @@ export function createVersionList(onPick, onPoint) {
 
     setSelected,
     pointAtNone: () => point(null),
+    pointAgain, // when there is more to tell about a version
 
     setSizes(list) {
       for (const { sha, size } of list) {
@@ -214,7 +216,7 @@ export function createVersionList(onPick, onPoint) {
         if (rows.has(sha)) showSize(rows.get(sha));
       }
       showLengths();
-      if (pointed) onPoint(nameOf(pointed));
+      pointAgain();
     },
 
     // The same versions stay in sight when the view or the height changes: the one that is pointed at or
@@ -238,6 +240,7 @@ export function createVersionList(onPick, onPoint) {
       const anchor = held ?? first;
       if (anchor) element.scrollTop = anchor.offsetTop - offset;
       if (!held) chosen?.scrollIntoView({ block: 'nearest' });
+      marked.draw();
     },
   };
 }
