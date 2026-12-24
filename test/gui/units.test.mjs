@@ -172,13 +172,15 @@ test('the palette is the only place with colours, and there are no pop-ups', asy
       // A line of one colour: a gradient from the colour to itself.
       text = text.replace(/linear-gradient\((var\(--[\w-]+\)), \1\) 0 calc\([^;]*\) \/ var\(--start\) 1px no-repeat;/g, '$1;');
       for (const [, property, value] of text.matchAll(/([\w-]*(?:color|background|border|outline|shadow|text-decoration)[\w-]*):\s*([^;{}]+);/g)) {
-        const rest = value.replace(/var\(--(?:(?:dark|light)-)?(?:bg|fg|muted|accent|current|ext[1-5]|added|removed|click|own)\)/g, '')
+        const rest = value.replace(/var\(--(?:(?:dark|light)-)?(?:bg|fg|muted|accent|current|ext[1-5]|added|removed|click|own|line)\)/g, '')
           .replace(/(?<![\w-])(?:0|-?\d+px|solid|inset|none|underline|wavy|collapse|light|dark|border-box)\b/g, '').trim();
         assert.equal(rest, '', `${name}: ${property}: ${value}`);
       }
-      // Those two stand for others: the first one for the colour of what can be clicked, the second one for that of a type.
+      // Those stand for others: the first one for the colour of what can be clicked, the second one for that of a type, the
+      // third one for a line under a text.
       assert.deepEqual(new Set([...text.matchAll(/--click:\s*([^;]+);/g)].map(([, value]) => value)), new Set(['var(--accent)', 'var(--current)']));
       assert.doesNotMatch(text, /--own:/);
+      assert.deepEqual(new Set([...text.matchAll(/--line:\s*([^;]+);/g)].map(([, value]) => value)), new Set(['underline', 'none']));
       assert.doesNotMatch(text, /opacity|filter:|blend|gradient|animation|transition|color-mix/);
     }
     for (const [, value] of text.matchAll(/'--own', ([^;]+)\);/g)) assert.equal(value, '`var(--${color})`', name);

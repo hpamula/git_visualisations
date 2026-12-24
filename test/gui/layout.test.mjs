@@ -1,6 +1,7 @@
 // The view with descriptions: frames around the names of files, all from the same place.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { FakeRepo } from '../support/mock-server.mjs';
 import {
   comparison, GUTTER, headerHeight, inComparison, inOneVersion, nextFrame, openGardenComparison, pickOption, pointAtNothing, readPixels, SCALES, setUp,
   together, THEMES, versions, waitForFiles, WIDTHS,
@@ -164,7 +165,7 @@ together('layout', () => {
           assert.equal(row.sign, signs[different[index].status]);
           near(row.pathLeft - row.nameLeft, gap, 'a constant gap for the sign');
         });
-        assert.ok(await headerHeight(page) <= (width === 1440 ? 78 : 132), 'three lines, in a narrow window six, two of them with switches');
+        assert.ok(await headerHeight(page) <= (width === 1440 ? 96 : 132), 'four lines, in a narrow window six, one or two of them with switches');
         const total = `całe repo: ${megabytes(files, 'fromSize')} MB → ${megabytes(files, 'toSize')} MB`;
         await page.locator('header .facts').getByText(total, { exact: true }).waitFor();
         const [from, to] = await page.locator('.side').allInnerTexts();
@@ -226,6 +227,26 @@ together('layout', () => {
     assert.equal(cut, false, 'a long subject does not cut the other SHA');
     const short = await page.locator('.side .subject').first().evaluate((subject) => subject.scrollWidth <= subject.clientWidth);
     assert.ok(short, 'a long subject does not cut a short one');
+  });
+
+  test('the subjects of two versions are whole when they are not long', async (t) => {
+    const { page } = await shared.open(t, {
+      address: '#repo=orchard',
+      prepare: (server) => {
+        const repo = new FakeRepo('orchard');
+        server.repos.set('orchard', repo);
+        repo.commit('Plant the garden', { 'a.txt': 10 });
+        repo.commit('Throw the old locks away', { 'a.txt': 20 });
+      },
+    });
+    await waitForFiles(page, 'Throw');
+    await versions(page).last().locator('.check').click();
+    await waitForFiles(page, '→');
+    for (const width of [1920, 1600, 1536, 1440, 1366, 1280, 1024, 900]) {
+      await page.setViewportSize({ width, height: 800 });
+      const cut = await page.locator('.side .subject').evaluateAll((all) => all.filter((each) => each.scrollWidth > each.clientWidth).length);
+      assert.equal(cut, 0, `${width} px`);
+    }
   });
 
   test('the scale is chosen in the header and remembered', async (t) => {

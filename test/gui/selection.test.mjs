@@ -606,6 +606,20 @@ together('selection', () => {
     }
   });
 
+  test('the buttons stay in their place whatever the number of picked files is', async (t) => {
+    const { page } = await shared.open(t, { address: '#repo=landscape', prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, '');
+    const places = () => page.locator('.selection button').evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().left));
+    const before = await places();
+    assert.equal(before.length, 4);
+    const { x, y } = await rowPlace(page, 10);
+    await page.mouse.click(x + 300, y);
+    assert.deepEqual(await places(), before);
+    for (const type of await page.locator('.legend button').all()) await type.click({ force: true });
+    assert.match(await page.locator('.selection .facts > span').first().innerText(), /^zaznaczone: \d{4}$/);
+    assert.deepEqual(await places(), before);
+  });
+
   test('a long line alone is not covered by the scrollbar', async (t) => {
     const { page, indexOf } = await openGarden(shared, t, { width: 900 });
     for (const name of [HOSTILE.long, 'README.md', 'empty.txt']) {

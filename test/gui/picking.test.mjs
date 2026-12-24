@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  eventually, openGarden, openGroups, pickedLines, pickView, pointAtNothing, roleOf, selectedShas, setUp, title, together, touchedVersions, versions, waitForFiles,
+  checkSquares, COLOURS, eventually, openGarden, openGroups, pickedLines, pickView, pixel, pointAtNothing, readPixels, roleOf, selectedShas, setUp, title,
+  together, touchedVersions, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -359,6 +360,54 @@ together('the frame of the focus', () => {
       missing.delete(stop);
     }
     assert.deepEqual([...missing], []);
+  });
+
+  for (const width of WIDTHS) test(`it is whole around every button of the header: ${width} px`, async (t) => {
+    const { page } = await openGarden(shared, t, { width });
+    await versions(page).last().click(); // with a short subject, types are just below the switches
+    await waitForFiles(page, 'Start');
+    await eventually(() => count(page), 'zaznaczone: 9');
+    await press(page, 'Escape');
+    const blue = pixel(COLOURS.dark.accent);
+    const buttons = page.locator('header button').filter({ visible: true });
+    assert.equal(await buttons.count(), 13); // seven options and six types
+    await page.locator('#panel button').filter({ visible: true }).last().focus();
+    for (let index = 0; index < 13; index += 1) {
+      await press(page, 'Tab');
+      const box = await buttons.nth(index).evaluate((button) => {
+        if (button !== document.activeElement) return null;
+        const { left, top, right, bottom } = button.getBoundingClientRect();
+        const [x, y] = [Math.floor(left) - 3, Math.floor(top) - 3];
+        return { x, y, width: Math.ceil(right) + 3 - x, height: Math.ceil(bottom) + 3 - y };
+      });
+      assert.ok(box, `Tab ${index}`);
+      const { width: columns, pixels } = await readPixels(page, box);
+      // The longest line of blue in any row or column of the first or the last px.
+      const longest = (cells) => Math.max(...cells.map((colour) => colour === blue).join('').split('false').map((run) => run.length / 4));
+      const row = (y) => [...pixels.subarray(y * columns, (y + 1) * columns)];
+      const column = (x) => Array.from({ length: box.height }, (_, y) => pixels[y * columns + x]);
+      const side = (lineAt, last) => Math.max(...[0, 1, 2, 3].map((i) => longest(lineAt(Math.abs(last - i)))));
+      const sides = [side(row, 0), side(row, box.height - 1), side(column, 0), side(column, columns - 1)];
+      const enough = [box.width - 5, box.width - 5, box.height - 5, box.height - 5];
+      assert.ok(sides.every((length, i) => length >= enough[i]), `${await buttons.nth(index).innerText()}: ${sides} of ${enough}`);
+    }
+  });
+
+  test('it leaves the last row of a list free, also the thinnest one', async (t) => {
+    const { page } = await shared.open(t, { address: '#repo=landscape', prepare: (server) => { server.failRefresh = true; } });
+    await waitForFiles(page, '');
+    await page.getByText('nie udało się odświeżyć').waitFor();
+    await press(page, ...times(4, '-')); // 2 px from one row to the next
+    await page.locator('header button').filter({ visible: true }).last().focus();
+    await press(page, 'Tab', 'End');
+    assert.equal(await framed(page), 'files');
+    const last = await page.locator('.file').count() - 1;
+    await checkSquares(page, { files: { rows: [last - 1, last], height: 1, lit: [last] } }, 'the end of the list of files');
+    await versions(page).first().focus();
+    await press(page, 'Tab', 'Shift+Tab', 'End');
+    assert.equal(await framed(page), 'versions');
+    const oldest = await versions(page).count() - 1;
+    await checkSquares(page, { versions: { rows: [oldest - 1, oldest], height: 1, lit: [oldest], frame: 2 } }, 'the end of the list of versions');
   });
 
   test('in a low window the list of shortcuts is read with keys', async (t) => {

@@ -98,15 +98,18 @@ body {
   outline: none;
 }
 
-/* Only while moving with Tab, see app.mjs. A list gets the frame as a whole, squares show the place in it. */
+/* Only while moving with Tab, see app.mjs. It lies over the backgrounds of what comes next. A list gets the frame as a
+   whole, squares show the place in it, so it leaves its last row free. */
 :root[data-tabbing] :is(button, input, textarea, .shortcuts):focus {
+  position: relative;
+  z-index: 1;
   outline: 2px solid var(--accent);
 }
 
 :root[data-tabbing] .marked:focus-within::after {
   content: '';
   position: absolute;
-  inset: -3px 0 0 -6px;
+  inset: -3px 0 -2px -6px;
   border: 2px solid var(--accent);
   pointer-events: none;
 }
@@ -171,11 +174,14 @@ button:disabled {
 }
 
 /* For what adds files to the picked ones: a click alone changes nothing when they are all picked already, a click
-   with Ctrl when none of them is, see app.mjs. While they are locked, neither does. */
+   with Ctrl when none of them is, see app.mjs. While they are locked, neither does. The cursor and the line under a type
+   tell the same. */
 .version,
 .file,
 .types button {
   --click: var(--accent);
+  --cursor: pointer;
+  --line: underline;
 }
 
 .version.idle,
@@ -184,10 +190,14 @@ button:disabled {
 .files.locked .file,
 :root[data-removing] :is(.version, .file, .types button) {
   --click: var(--current);
+  --cursor: default;
+  --line: none;
 }
 
 :root[data-removing] :is(.versions:not(.locked) .touched, .files:not(.locked) .picked, .types button:not(.bare)) {
   --click: var(--accent);
+  --cursor: pointer;
+  --line: underline;
 }
 
 input[type='text'],
@@ -284,6 +294,7 @@ input[type='range']::-moz-range-thumb {
 .groups {
   display: flex;
   flex: none;
+  align-items: start; /* next to the first line of a long name */
   gap: 4px;
 }
 
@@ -339,7 +350,7 @@ input[type='range']::-moz-range-thumb {
 .version {
   position: relative;
   padding: 4px 8px 5px 36px;
-  cursor: pointer;
+  cursor: var(--cursor);
   user-select: none;
 }
 
@@ -605,7 +616,12 @@ header {
   overflow-wrap: anywhere;
 }
 
-/* Two versions share the place; a short subject leaves the rest to the other one. */
+/* Two versions share the place, so the switches make room for them in wider windows, too; a short subject leaves the rest to
+   the other one. */
+.left:has(> .pair) {
+  flex-basis: 480px;
+}
+
 .pair {
   display: grid;
   grid-template-columns: minmax(58px, max-content) auto minmax(58px, max-content);
@@ -617,12 +633,13 @@ header {
   display: none;
 }
 
-/* Room for the text about loading is always there, so that it does not make the title longer by a line. */
+/* Room for the text about loading is always there, so that it does not make the title longer by a line. In the same way
+   the number of picked files does not move the buttons after it. */
 .status {
   flex: none;
 }
 
-.status::after {
+[data-room]::after {
   content: attr(data-room);
   display: block;
   height: 0;
@@ -692,6 +709,11 @@ header {
 .legend button {
   padding: 0 4px;
   color: var(--click);
+  cursor: var(--cursor);
+}
+
+.legend button:hover {
+  text-decoration: var(--line);
 }
 
 .legend button[aria-pressed='true'] {

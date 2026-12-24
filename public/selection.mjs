@@ -6,6 +6,7 @@ import { strings } from './strings.mjs';
 
 const MAX_LINES = 8; // more of them scroll
 const MANY = 2000; // lines, which the browser needs about 50 ms to lay out
+const ROOM = '0000'; // how many may be picked before the buttons after the number move
 const PAUSE = 150; // ms without a change, before so many lines are written: a key held down brings one after another
 
 // `onLine` gets the path of the file whose line is clicked or reached with an arrow, `onLock` is told that the picked
@@ -16,7 +17,7 @@ export function createSelection(onClear, onLine, onLock) {
   let shown = []; // paths, one per line
   let added = null; // the path picked last, until its line is in sight
   let writing = null; // a timer, while the lines wait to be written
-  const count = el('span');
+  const count = el('span', { 'data-room': strings.selected(ROOM) });
   const status = el('span', { role: 'status' });
   const text = el('textarea', {
     class: 'mono', readonly: '', wrap: 'off', spellcheck: 'false', 'aria-label': strings.selection,

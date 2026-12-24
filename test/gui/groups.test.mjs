@@ -237,6 +237,21 @@ together('two groups of repositories', () => {
       [['BUTTON', null], ['SPAN', 'true'], ['BUTTON', null]]);
   });
 
+  test('the buttons stand next to the first line of a long name', async (t) => {
+    const { page } = await open(t, { prepare: (server) => { server.repos.get('north').name = 'a-repository-with-a-name-that-tells-everything-about-what-is-in-it'; } });
+    await waitForFiles(page, 'North');
+    await groupButton(page, 'a-repository-with-a-name-that-tells-everything-about-what-is-in-it', 1).click();
+    const rows = await page.locator('.repo:not(.heading)').evaluateAll((all) => all.map((row) => {
+      const { top, height } = row.getBoundingClientRect();
+      return [height, ...[...row.querySelectorAll('.groups > *')].map((each) => {
+        const box = each.getBoundingClientRect();
+        return [box.top - top, box.height];
+      })];
+    }));
+    assert.deepEqual(rows.map(([height]) => height > 18), rows.map((_, index) => index === 3), 'one name takes two lines');
+    for (const [, ...items] of rows) assert.deepEqual(items, Array(3).fill([0, 18]));
+  });
+
   test('a click on a version changes it in the group', async (t) => {
     const { mock, page, problems } = await open(t, { address });
     await waitForFiles(page, GROUPS);
