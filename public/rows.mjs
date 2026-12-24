@@ -42,7 +42,7 @@ export const lineOf = (file) => {
   return `${sign ? `${sign} ` : ''}${visiblePath(file.path)}  ${file.missing ? strings.notInVersion : factsOf(file)}`;
 };
 
-const label = (file) => `${strings.signs[file.status] ?? ''} ${visiblePath(file.path)}, ${factsOf(file)}`.trim();
+const label = (file, rateText) => `${strings.signs[file.status] ?? ''} ${visiblePath(file.path)}, ${factsOf(file, rateText)}`.trim();
 
 function barElement({ at, span, color, size, rate }, value) {
   const isRate = rate !== undefined;
@@ -53,17 +53,17 @@ function barElement({ at, span, color, size, rate }, value) {
   return element;
 }
 
-const rowOf = (file, ...children) =>
-  el('li', { class: 'file', role: 'option', 'aria-selected': 'false', 'aria-label': label(file) }, ...children);
+const rowOf = (file, rateText, ...children) =>
+  el('li', { class: 'file', role: 'option', 'aria-selected': 'false', 'aria-label': label(file, rateText) }, ...children);
 
-function barRow(file) {
-  const row = rowOf(file);
+function barRow(file, rateText) {
+  const row = rowOf(file, rateText);
   row.style.setProperty('--start', `${indentOf(file)}px`);
   return row;
 }
 
 // Texts lie over the bars, one in each slot: the name, then what `linesOf` tells.
-function nameRow(file, lines) {
+function nameRow(file, rateText, lines) {
   const place = (element, at) => {
     element.style.setProperty('left', `${MARGIN + indentOf(file)}px`);
     if (at) element.style.setProperty('--at', at);
@@ -72,7 +72,7 @@ function nameRow(file, lines) {
   const name = place(el('div', { class: 'name' }, ...nameOf(file)), 0);
   if (!file.copies && sizeOf(file) === null) name.append(el('span', { class: 'unknown' }, strings.noContent));
   const others = lines.flatMap((text, index) => (text ? [place(el('div', { class: 'name fact' }, text), index + 1)] : []));
-  return rowOf(file, name, ...others);
+  return rowOf(file, rateText, name, ...others);
 }
 
 // Measures texts in a font of a fixed width; only characters from outside ASCII may differ in it. They are measured
@@ -111,11 +111,12 @@ function longestName(files, lines, ruler) {
 // Rows come in groups, and the browser skips the work for groups out of sight (content-visibility),
 // so that thousands of files appear at once and names still can be searched with the browser's own search.
 // A skipped group has no known width, hence --longest.
-// `bars` are those of each file, see barsOf(); `linesOf` gives the texts below the name of a file.
-export function createRows(view, files, { bars, value, ruler, linesOf }) {
+// `bars` are those of each file, see barsOf(); `linesOf` gives the texts below the name of a file, `rateText` tells how
+// often it changes, if rows have to do with that.
+export function createRows(view, files, { bars, value, ruler, linesOf, rateText }) {
   const lines = view === 'names' ? files.map(linesOf) : [];
   const rows = files.map((file, index) => {
-    const row = view === 'bars' ? barRow(file) : nameRow(file, lines[index]);
+    const row = view === 'bars' ? barRow(file, rateText) : nameRow(file, rateText, lines[index]);
     row.prepend(...bars[index].filter(({ size }) => size !== null).map((bar) => barElement(bar, value)));
     return row;
   });

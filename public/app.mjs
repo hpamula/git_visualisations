@@ -354,13 +354,18 @@ function markVersions(...kinds) {
 async function pickFilesOf(sha, isAdding) {
   const { id } = state.repo;
   if (areLocked) return;
-  if (isAdding && !historyOf(id, sha)) await loadHistory(id);
-  const paths = state.repo?.id === id && historyOf(id, sha)?.pathsOf(sha);
+  const place = view.placeOfPicked();
+  const isHere = () => view.placeOfPicked() === place;
+  if (isAdding && !historyOf(id, sha)) {
+    // After new commits another history is on its way, and the answer that was waited for does not count.
+    do await loadHistory(id); while (isHere() && !historyOf(id, sha) && histories.get(id)?.isComing);
+  }
+  const paths = isHere() ? historyOf(id, sha)?.pathsOf(sha) : null;
   if (paths) view.pick(paths, isAdding);
 }
 
-// Whether the chosen versions are on the screen or on their way. Otherwise there is an error in place of files, or a
-// remark about a version that is gone, and choosing the same ones again takes it away.
+// Whether the chosen versions are on the screen or on their way, or a repository has none. Otherwise there is an error in
+// place of files, or a remark about a version that is gone, and choosing the same ones again takes it away.
 const isShown = () => shownKey !== null && !goneOnScreen().length;
 
 // The only version that is shown, when all its files are picked already or cannot be: a click on it changes nothing.
@@ -493,8 +498,8 @@ document.addEventListener('visibilitychange', () => {
 
 // ---- Files of the selected versions
 
-// The most popular extensions in these repositories together. Asked for once, so that colours keep their meaning until
-// other repositories are chosen or the page is reloaded.
+// The most popular extensions in these repositories together, null when they cannot be read. Asked for once, so that
+// colours keep their meaning until other repositories are chosen or the page is reloaded.
 const rankings = new Map(); // ids -> a promise of extensions
 
 function rankingOf(repos) {
@@ -502,22 +507,22 @@ function rankingOf(repos) {
   const key = ids.join();
   if (!rankings.has(key)) {
     rankings.set(key, api.extensions(ids).then(({ extensions }) => extensions, () => {
-      rankings.delete(key); // files are shown without them; the next list asks again
-      return [];
+      rankings.delete(key); // files are shown without them, and they are asked for again
+      return null;
     }));
   }
   return rankings.get(key);
 }
 
-let shownKey = null; // of the files that are on the screen or on their way, null when there are none
-let lacking = 0; // how many of the files on the screen have no size, so that they should be asked for again
+let shownKey = null; // of what is on the screen or on its way, null when choosing it again would try again
+let lacking = 0; // how much is missing there, sizes of files and the extensions, so that it should be asked for again
 let complete = new Map(); // `${repo id} ${sha}` -> the answer with all sizes, of what is on the screen
 let retries = 0;
 
-// A text in place of files.
-function showMessage(text) {
+// A text in place of files. `key` is for one that stays when the same versions are chosen again.
+function showMessage(text, key = null) {
   cancel('files');
-  shownKey = null;
+  shownKey = key;
   view.showMessage(text);
   showIdle();
 }
@@ -553,11 +558,11 @@ async function showFiles() {
   const sides = wantedSides();
   const unknown = sides.filter(({ repo }) => !known.has(repo.id));
   const empty = sides.find(({ repo, sha }) => sha === null && known.has(repo.id));
+  const key = sides.map(({ group, repo, sha }) => [group, repo.id, sha].join(':')).join();
   if (empty) {
-    showMessage(about(empty.repo, strings.noVersions));
+    showMessage(about(empty.repo, strings.noVersions), key);
     return;
   }
-  const key = sides.map(({ group, repo, sha }) => [group, repo.id, sha].join(':')).join();
   const isRetry = key === shownKey; // goes on without a word, as the files are on the screen
   shownKey = unknown.length ? null : key;
   showIdle();
@@ -599,11 +604,11 @@ async function showFiles() {
       signal.throwIfAborted();
       const lackingIn = answers.map(({ files }) => files.filter(({ size }) => size === null).length);
       complete = new Map(sides.flatMap((side, index) => (lackingIn[index] ? [] : [[nameOf(side), answers[index]]])));
-      lacking = lackingIn.reduce((sum, count) => sum + count, 0);
-      // The files of a version are always the same, only their missing sizes may come.
+      lacking = lackingIn.reduce((sum, count) => sum + count, extensions ? 0 : 1);
+      // The files of a version are always the same, only what was missing may come.
       if (!isRetry || lacking !== lackingBefore) {
-        colors.setExtensions(extensions);
-        view.setExtensions(extensions);
+        colors.setExtensions(extensions ?? []);
+        view.setExtensions(extensions ?? []);
         view.show(sides.map(({ group, repo, sha }, index) => {
           const { versions, latest } = known.get(repo.id);
           return { group, repo, version: versions.find((version) => version.sha === sha), isNewest: sha === latest, files: answers[index].files };
@@ -628,7 +633,7 @@ async function showFiles() {
 }
 
 // Sizes may be missing because the server is still fetching them or is offline: they are asked for again, first
-// a few times after a while, later with every refresh.
+// a few times after a while, later with every refresh. So are the extensions after an error.
 function retryLater() {
   retries += 1;
   if (retries <= RETRIES) retryTimer = setTimeout(showFiles, RETRY_INTERVAL);

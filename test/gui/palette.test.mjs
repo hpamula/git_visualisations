@@ -532,6 +532,16 @@ together('the colours of what can be clicked', () => {
       pink: ['orchard', newest[1], 'ciemny', 'wszystkie', ...usual.slice(1), ...locked],
     },
 
+    'files that were just copied': {
+      options: { view: 'names' },
+      go: async (page) => {
+        await pick(page, 0, 1);
+        await page.locator('.selection').getByText('kopiuj').click();
+        await page.locator('.selection').getByText('naciśnij Ctrl+C').waitFor();
+      },
+      pink: ['orchard', ...named, '.txt', '.mjs', ...missing, 'app.mjs', 'orchard.txt', ...unlocked],
+      taking: ['Water the orchard', 'Begin the orchard', '.txt', '.mjs', 'app.mjs', 'orchard.txt'],
+    },
     'files that were just copied and are locked': {
       go: async (page) => {
         await pick(page, 0, 1);
@@ -589,6 +599,15 @@ together('the colours of what can be clicked', () => {
       pink: ['orchard', 'odśwież', 'ciemny', 'wszystkie', ...usual.slice(1), ...nothing],
     },
     'a repository without versions': { address: '#repo=meadow', pink: ['meadow', 'ciemny'] },
+    'a repository without versions in a group': {
+      address: '#repo=orchard&g1=orchard&g2=meadow',
+      options: { view: 'names' },
+      go: async (page) => {
+        await versions(page).nth(0).click();
+        await page.locator('.version.touched').first().waitFor();
+      },
+      pink: ['orchard', newest[0], 'ciemny'],
+    },
     'the password': { options: { logIn: false }, pink: ['ciemny'] },
     'the password on its way': {
       options: { logIn: false },
@@ -613,7 +632,7 @@ together('the colours of what can be clicked', () => {
       await page.reload();
     }
     if (options?.logIn === false) await page.locator('main input').waitFor();
-    else if (address !== '#repo=meadow') {
+    else if (!address.includes('meadow')) {
       await page.locator('.file').first().waitFor();
       await page.locator('.version .part').first().waitFor({ state: 'attached' });
     }

@@ -265,6 +265,24 @@ together('often changed files', () => {
     assert.deepEqual(problems, []);
   });
 
+  test('a screen reader hears how often a file changes, when files are in that order', async (t) => {
+    const { mock, page } = await openGarden(shared, t);
+    const repo = mock.repos.get('garden');
+    const label = () => page.locator('.file[aria-label*="grows.txt"]').getAttribute('aria-label');
+    const now = countsOf(repo, repo.head).get('grows.txt');
+    for (const view of ['bars', 'names']) {
+      await pickView(page, view);
+      assert.equal(await label(), 'grows.txt, 4.0 KB');
+      await pickOption(page, often);
+      assert.equal(await label(), `grows.txt, 4.0 KB  ${inWords(now)}`);
+      await pickOption(page, 'foldery');
+    }
+    await versions(page).last().locator('.check').click();
+    await waitForFiles(page, '→');
+    await pickOption(page, often);
+    assert.equal(await label(), `~ grows.txt, 1.0 KB → 4.0 KB  zmieniany w 0% → ${percent(now)} commitów (0 z 1 → ${now.changed} z ${now.existed})`);
+  });
+
   test('new commits bring a new history, others do not', async (t) => {
     const { mock, page } = await shared.open(t, { address: '#repo=garden' });
     await waitForFiles(page, 'Hostile');

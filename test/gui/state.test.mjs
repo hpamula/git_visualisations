@@ -9,8 +9,8 @@ import { largest, orders } from '../../public/scale.mjs';
 import { strings } from '../../public/strings.mjs';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkMarks, eventually, hold, litRows, nextFrame, pickOption, pointAtNothing, rowPlace, selectedShas, setUp, title, together, touchedVersions,
-  versions, waitForFiles,
+  checkMarks, eventually, hold, litRows, nextFrame, pickedLines, pickOption, pointAtNothing, roleOf, rowPlace, selectedShas, setUp, title, together,
+  touchedVersions, versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -475,6 +475,127 @@ together('the history and the order by changes', () => {
     await release();
     await eventually(async () => (await litRows(page, 'files')).length, 4);
     assert.match(await pointedText(page), /5 zmienionych plików/);
+    assert.deepEqual(problems, []);
+  });
+});
+
+together('a click on a version before its history has come', () => {
+  const picked = async (page) => (await pickedLines(page) ?? []).map((line) => line.split('  ')[0]);
+  const openWithoutHistory = async (t, options) => {
+    const opened = await open(t, { address: '#repo=south', ...options });
+    const release = await hold(opened.page, '**/south/history');
+    await opened.page.reload();
+    await opened.page.locator('.file').first().waitFor();
+    return { ...opened, release };
+  };
+
+  test('is not lost when a refresh brings new commits, and another history, in the meantime', async (t) => {
+    const { mock, page, release, problems } = await openWithoutHistory(t);
+    const [, middle] = shasOf(mock, 'south');
+    await versions(page).nth(1).click();
+    await waitForFiles(page, 'south changes the app');
+    mock.failRefresh = false;
+    mock.repos.get('south').commitUpstream('south has news', { 'fresh.txt': 10 });
+    await refreshButton(page).click();
+    await versions(page).nth(3).waitFor();
+    await wait(page);
+    assert.deepEqual(await picked(page), []);
+    await release();
+    await eventually(() => picked(page), ['app.mjs']);
+    assert.deepEqual(await selectedShas(page), [middle]);
+    assert.deepEqual(problems, []);
+  });
+
+  test('still counts when another member of the same comparison opens its list', async (t) => {
+    const { page, release, problems } = await openWithoutHistory(t, { address: '#repo=south&g1=north&g2=south' });
+    await versions(page).nth(1).click();
+    await repoButton(page, 'north').click();
+    await wait(page);
+    await release();
+    await eventually(() => picked(page), ['~ app.mjs']);
+    assert.deepEqual(problems, []);
+  });
+
+  for (const [name, leave] of Object.entries({
+    'groups were chosen': async (page) => {
+      await groupButton(page, 'north', 1).click();
+      await groupButton(page, 'south', 2).click();
+    },
+    'another repository was opened, also when this one is back': async (page) => {
+      await repoButton(page, 'north').click();
+      await waitForFiles(page, 'north');
+      await repoButton(page, 'south').click();
+      await waitForFiles(page, 'south');
+    },
+  })) test(`picks nothing when ${name}`, async (t) => {
+    const { page, release, problems } = await openWithoutHistory(t);
+    await versions(page).nth(1).click();
+    await waitForFiles(page, 'south changes the app');
+    await leave(page);
+    await release();
+    await waitForFiles(page, name.startsWith('groups') ? GROUPS : 'south');
+    await versions(page).nth(1).hover();
+    await eventually(async () => (await litRows(page, 'files')).length > 0, true); // the history is there
+    assert.deepEqual(await picked(page), []);
+    assert.deepEqual(problems, []);
+  });
+});
+
+together('texts in place of files', () => {
+  const colours = async (page) => Promise.all((await page.locator('.version .subject').all()).map(roleOf));
+
+  test('after an error versions tell at once what is picked', async (t) => {
+    const { mock, page, problems } = await open(t, { address: '#repo=south' });
+    await waitForFiles(page, 'south');
+    mock.fail('/files/', 500, 'internal');
+    await versions(page).nth(1).click();
+    await title(page).getByText('błąd serwera').waitFor();
+    await eventually(() => touchedVersions(page), [0, 1, 2]); // all of them changed the app
+    await versions(page).nth(0).click({ modifiers: ['Control'] });
+    assert.deepEqual(await touchedVersions(page), []);
+    await page.keyboard.down('Control');
+    assert.deepEqual(await colours(page), Array(3).fill('current'), 'nothing to take away');
+    await page.keyboard.up('Control');
+    assert.deepEqual(problems, []);
+  });
+
+  test('beside a repository without versions, a click on the chosen version picks its files, and then changes nothing', async (t) => {
+    const { mock, page, problems } = await open(t, { address: '#repo=south&g1=south&g2=meadow' });
+    await title(page).getByText('meadow: to repo nie ma jeszcze żadnej wersji').waitFor();
+    await eventually(() => refreshStatus(page).then((text) => text.startsWith('nie udało się odświeżyć: ')), true);
+    await versions(page).first().click();
+    await eventually(() => touchedVersions(page), [0, 1, 2]);
+    assert.deepEqual(await colours(page), ['current', 'accent', 'accent']);
+    const before = mock.requests.length;
+    await versions(page).first().click();
+    await wait(page);
+    assert.deepEqual([mock.requests.slice(before), await touchedVersions(page)], [[], [0, 1, 2]]);
+
+    // Another version can be chosen there, and the comparison begins as soon as there is something to compare with.
+    await versions(page).nth(2).click();
+    await eventually(() => colours(page), ['accent', 'accent', 'current']);
+    mock.failRefresh = false;
+    mock.repos.get('meadow').commitUpstream('Mow', { 'grass.txt': 5 });
+    await refreshButton(page).click();
+    await waitForFiles(page, GROUPS);
+    assert.deepEqual(await paths(page), ['app.mjs', 'grass.txt', 'only-south.txt', 'README.md']);
+    assert.deepEqual(problems, []);
+  });
+
+  test('a file that was pointed at is not after the password was asked for', async (t) => {
+    const { mock, page, problems } = await open(t);
+    await waitForFiles(page, GROUPS);
+    await pointAtFile(page, 'only-north.txt');
+    assert.match(await pointedText(page), /only-north\.txt/);
+    mock.logOut();
+    await refreshButton(page).evaluate((button) => button.click()); // the pointer stays
+    await page.locator('main input').waitFor();
+    await pointAtNothing(page);
+    await logIn(mock, page);
+    await waitForFiles(page, GROUPS);
+    await versions(page).nth(2).waitFor();
+    await eventually(() => refreshStatus(page).then((text) => text.startsWith('nie udało się')), true);
+    assert.deepEqual([await pointedText(page), await litRows(page, 'files'), await litRows(page, 'versions')], ['', [], []]);
     assert.deepEqual(problems, []);
   });
 });

@@ -69,10 +69,11 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
   let version = null; // { subject, details, names } of the version that is pointed at; goes before the file
   let extensions = [];
   let types = []; // [{ color, name, button, files }], in the legend of one version
+  let typesOf = null; // the extensions that they are for, null in a comparison
   let hinted = null; // the one of them that is pointed at
   const scopes = { commits: 'changes', groups: 'all' }; // by the kind of what is shown
   let place = null; // what the scroll position belongs to
-  let selectedIn = null; // the place that the picked files are from, see setPlace()
+  let selectedIn = null; // { name } of the place that the picked files are from, see setPlace()
   let message = null; // a text in place of files
   let isLoading = false;
   let steps = { done: 0, all: 0 }; // of a comparison of groups
@@ -103,11 +104,12 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
   const display = () => ({ view: viewChoice.value(), scale: scaleChoice.value(), height: ROW.bars });
   const options = el('div', { class: 'options' },
     scopeChoice.element, viewChoice.element, orderChoice.element, scaleChoice.element);
-  const facts = el('div', { class: 'facts' });
   const largestText = el('span');
   const empty = el('span');
   const unknownText = el('span');
   const legend = el('div', { class: 'legend' });
+  const facts = el('div', { class: 'facts' }, largestText, unknownText, empty, legend);
+  let details = []; // elements before those, see detailsOf()
   const pointedName = el('div');
   const room = el('div', { class: 'room' });
   const pointedLine = el('div', { class: 'pointed mono' }, pointedName, room);
@@ -253,6 +255,7 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
     if (next.size === before.size) return;
     selection.replace(next, reached);
     if (shown) showSelection();
+    else tellPicked(); // a text is in place of files, but versions are there
   }
 
   function pick(index, isAdding) {
@@ -260,7 +263,7 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
   }
 
   // ---- Types of files, in the legend: pointing at one lights its files, a click picks them all, with Ctrl it puts
-  // them back.
+  // them back. The pointer may leave one that has the focus, and point at a row instead.
 
   // Also picked files that this version does not have are taken away.
   function pickType({ color, files: own }, isAdding) {
@@ -271,6 +274,10 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
     if (type === hinted) return;
     if (type) onPoint();
     else onLeave();
+    setHinted(type);
+  }
+
+  function setHinted(type) {
     hinted = type;
     showName();
     showTouched();
@@ -399,11 +406,11 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
     const ruler = createRuler(getComputedStyle(list).font);
     const colors = sideColors(sides);
     bars = files.map((file) => barsOf(file, { color: typeOf(file.path), colors, rateOf: isRated && rateOf }));
-    const created = createRows(view, files, { bars, value: valueOf, ruler, linesOf });
+    const created = createRows(view, files, { bars, value: valueOf, ruler, linesOf, rateText: isRated ? rateText : undefined });
     rows = created.rows;
     list.replaceChildren(...created.groups);
     showSelection();
-    showTouched();
+    setHinted(hinted); // it may have other files now
 
     pointedLine.hidden = view !== 'bars';
     fit();
@@ -412,6 +419,7 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
   }
 
   function pointAt(index) {
+    if (index >= 0 && hinted) setHinted(null);
     point(index);
     if (index >= 0) onPoint();
   }
@@ -494,10 +502,14 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
     reveal(index);
   });
 
-  // What stands for the colours: extensions, or the sides of a comparison.
+  // What stands for the colours: extensions, or the sides of a comparison. Types stay as long as they are the same, for
+  // one of them may have the focus.
   function showLegend() {
     const item = (color, text) => el('span', {}, el('span', { class: `part ${color}` }), text);
     const { sides, kind } = shown;
+    const wanted = kind === 'version' ? extensions : null;
+    if (wanted && wanted === typesOf) return;
+    typesOf = wanted;
     hint(null);
     legend.classList.toggle('types', kind === 'version');
     if (kind !== 'version') {
@@ -591,7 +603,10 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
     what.className = kind === 'commits' ? 'what pair' : 'what';
     what.replaceChildren(...titleOf(sides, kind));
     showLegend();
-    facts.replaceChildren(...detailsOf(all, sides, kind), largestText, unknownText, empty, legend);
+    for (const each of details) each.remove();
+    details = detailsOf(all, sides, kind);
+    facts.prepend(...details);
+    facts.hidden = false;
     options.hidden = false;
     scopeChoice.element.hidden = kind === 'version';
     showFiles();
@@ -618,6 +633,7 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
 
     // The name of the version whose bar is pointed at: { subject, details, names }; null for none.
     showVersionName(name) {
+      if (name && hinted) setHinted(null);
       version = name;
       showName();
     },
@@ -638,9 +654,11 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
     pick: (paths, isAdding) => change(paths, isAdding),
 
     // Files stay picked for as long as the place is the same, a repository or groups of them, or while they are locked.
+    // placeOfPicked() is another one after every change, also there and back.
+    placeOfPicked: () => selectedIn,
     setPlace(name) {
-      if (name === selectedIn) return;
-      selectedIn = name;
+      if (name === selectedIn?.name) return;
+      selectedIn = { name };
       if (selection.isLocked()) return;
       selection.clear();
       goOnFrom(null);
@@ -694,7 +712,7 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
       shown = null;
       place = null;
       what.replaceChildren();
-      facts.replaceChildren();
+      facts.hidden = true;
       options.hidden = true;
       pointedLine.hidden = viewChoice.value() !== 'bars'; // it still names the versions that are pointed at
       room.textContent = '';
@@ -708,6 +726,7 @@ export function createView(element, { onDisplay, onPoint, onLeave, onPicked, onP
 
     showLogin(onSubmit) {
       if (element.querySelector('form')) return;
+      point(-1); // nothing tells that the pointer left the list, which goes away
       const input = el('input', { type: 'password', name: 'password', autocomplete: 'current-password' });
       const message = el('span', { role: 'status' });
       const enter = el('button', { type: 'submit' }, strings.enter);
