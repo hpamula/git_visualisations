@@ -58,11 +58,12 @@ subject, the date and the tags of every version above its bar. Without them ther
 
 - "foldery": by directories, in each its files first;
 - "największe": from the largest one, in a comparison by the larger of the copies;
-- "często zmieniane": from the one that changes most often. Every bar gets another one below for
-  that, always on a linear scale. The percentage says in how many of the commits during which the file existed it was
-  changed. All commits that lead to the shown version count, except merges; the commit that adds
-  a file is not a change of it. The list waits for the history of all repositories on the screen.
-  When it cannot be read, files stay in the order of directories and the header says so.
+- "często zmieniane": from the one that changes most often. Every file gets a second bar for
+  that, below the first one and always on a linear scale; in a comparison every copy gets one. The
+  percentage says in how many of the commits during which the file existed it was changed. All
+  commits that lead to the shown version count, except merges; the commit that adds a file is not
+  a change of it. The list waits for the history of all repositories on the screen. When it cannot
+  be read, files stay in the order of directories and the header says so.
 
 **Colours of what can be clicked** are the same everywhere. Blue does something. Pink can be
 clicked, too, but would change nothing: the chosen option, the open repository, the only version
