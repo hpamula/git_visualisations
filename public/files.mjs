@@ -415,6 +415,7 @@ export function createView(element, { onDisplay, onPoint, onFiles, historyOf }) 
       remember('height', ROW.bars);
       byKeys = true;
       list.scrollTop = index * step() - offset;
+      marked.draw();
       onDisplay(display());
     },
 

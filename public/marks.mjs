@@ -22,18 +22,26 @@ export function placeSquares(list, height, top = 0) {
 // The strip has a mark for every row that stands out, also far out of sight.
 export function withMarks(list) {
   const strip = el('div', { class: 'marks' });
+  let places = []; // fractions of the length of the list
+
+  // To be called also when rows get another height; the height of the list itself is watched here.
+  function draw() {
+    const isLonger = list.scrollHeight > list.clientHeight;
+    const lines = new Set(isLonger ? places.map((place) => Math.round(place * (strip.clientHeight - 2))) : []);
+    strip.replaceChildren(...[...lines].map((top) => {
+      const mark = el('span');
+      mark.style.setProperty('top', `${top}px`);
+      return mark;
+    }));
+  }
+  new ResizeObserver(draw).observe(list);
+
   return {
     element: el('div', { class: 'marked' }, list, strip),
-
-    // `places` are fractions of the length of the list.
-    show(places) {
-      const isLonger = list.scrollHeight > list.clientHeight;
-      const lines = new Set(isLonger ? places.map((place) => Math.round(place * (strip.clientHeight - 2))) : []);
-      strip.replaceChildren(...[...lines].map((top) => {
-        const mark = el('span');
-        mark.style.setProperty('top', `${top}px`);
-        return mark;
-      }));
+    draw,
+    show(next) {
+      places = next;
+      draw();
     },
   };
 }

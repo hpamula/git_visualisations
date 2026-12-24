@@ -236,6 +236,7 @@ export function createVersionList(onPick, onPoint) {
       const anchor = held ?? first;
       if (anchor) element.scrollTop = anchor.offsetTop - offset;
       if (!held) chosen?.scrollIntoView({ block: 'nearest' });
+      marked.draw();
     },
   };
 }
