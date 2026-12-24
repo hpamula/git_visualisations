@@ -1,7 +1,7 @@
 // Theme and palette. A classic script in <head>, so the right background is there on the first paint.
 // The default colours live in style.css as --dark-* and --light-*; user colours override them inline.
 globalThis.theme = (() => {
-  const roles = ['bg', 'fg', 'muted', 'accent', 'ext2', 'ext3', 'ext4', 'ext5', 'added', 'removed'];
+  const roles = ['bg', 'fg', 'muted', 'accent', 'current', 'ext1', 'ext2', 'ext3', 'ext4', 'ext5', 'added', 'removed'];
   const names = ['light', 'dark'];
   const storageKey = 'git-visualisations';
   const root = document.documentElement;
@@ -67,9 +67,12 @@ globalThis.theme = (() => {
     color: (name, role) => custom[variable(name, role)] ?? defaults[variable(name, role)],
     setColor(name, role, hex) {
       if (!isHex(hex)) return;
-      custom[variable(name, role)] = hex;
+      const key = variable(name, role);
+      if (hex === defaults[key]) delete custom[key];
+      else custom[key] = hex;
       save();
     },
+    isCustom: () => Object.keys(custom).length > 0,
     reset() { custom = {}; save(); },
   };
 })();

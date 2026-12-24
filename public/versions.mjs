@@ -57,7 +57,7 @@ export function createVersionList(onPick, onPoint) {
   // The bar of one version, without its length yet, and the text for a screen reader.
   function showSize(row) {
     const isKnown = (sizes.get(row.dataset.sha) ?? null) !== null;
-    row.lastElementChild.replaceChildren(...(isKnown ? [el('span', { class: 'part muted' })] : []));
+    row.lastElementChild.replaceChildren(...(isKnown ? [el('span', { class: 'part' })] : []));
     const { subject, details, names } = nameOf(row);
     row.setAttribute('aria-label', [subject, ...names, ...details].join(', '));
   }
@@ -152,7 +152,13 @@ export function createVersionList(onPick, onPoint) {
   }
 
   function setSelected(selected, { reveal = false } = {}) {
-    for (const [sha, row] of rows) row.setAttribute('aria-selected', String(selected.includes(sha)));
+    for (const [sha, row] of rows) {
+      const isSelected = selected.includes(sha);
+      row.setAttribute('aria-selected', String(isSelected));
+      // The only one: picking it again changes nothing.
+      if (isSelected && selected.length === 1) row.setAttribute('aria-current', 'true');
+      else row.removeAttribute('aria-current');
+    }
     const last = rows.get(selected.at(-1));
     if (last && !element.contains(document.activeElement)) setCurrent(last);
     if (reveal) last?.scrollIntoView({ block: 'nearest' });

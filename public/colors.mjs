@@ -68,16 +68,14 @@ export function createColors() {
     open = null;
   }
 
-  // The accent is also the colour of the first extension; the others are named after theirs.
   function nameOf(role) {
     const extension = extensions[EXTENSION_COLORS.indexOf(role)];
-    if (extension === undefined) return strings.colorNames[role];
-    const text = visible(strings.extension(extension));
-    return role === 'accent' ? `${strings.colorNames.accent}, ${text}` : text;
+    return extension === undefined ? strings.colorNames[role] : visible(strings.extension(extension));
   }
 
   function markValid(input, valid) {
     input.setAttribute('aria-invalid', String(!valid));
+    showReset();
   }
 
   function cells(role, row) {
@@ -123,6 +121,19 @@ export function createColors() {
     }
   }
 
+  const reset = button(strings.resetColors, () => {
+    if (isUntouched()) return;
+    close();
+    theme.reset();
+    showValues();
+  });
+  const isUntouched = () => !theme.isCustom()
+    && ![...fields.values()].some(({ input }) => input.getAttribute('aria-invalid') === 'true');
+  function showReset() {
+    reset.setAttribute('aria-disabled', String(isUntouched()));
+  }
+  theme.onChange(showReset);
+
   const rows = el('div');
   function setExtensions(list) {
     close();
@@ -139,12 +150,7 @@ export function createColors() {
   const body = el('div', { class: 'colors', id: 'colors', hidden: '' },
     el('div', { class: 'color heading' }, el('span'),
       ...theme.names.toReversed().map((name) => el('span', {}, strings.themes[name]))),
-    rows,
-    button(strings.resetColors, () => {
-      close();
-      theme.reset();
-      showValues();
-    }));
+    rows, reset);
 
   const toggle = button(strings.colors, () => {
     close();

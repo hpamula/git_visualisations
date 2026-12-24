@@ -389,6 +389,7 @@ function showRefreshStatus() {
   const time = refreshedAt !== null ? strings.refreshedAt(new Date(refreshedAt))
     : versions.length || failed.length ? strings.neverRefreshed : '';
   refreshRow.hidden = false;
+  refreshButton.setAttribute('aria-disabled', String(repos.every(({ id }) => refreshing.has(id))));
   refreshStatus.textContent = repos.some(({ id }) => refreshing.has(id)) ? strings.refreshing
     : [failed.length ? failure : '', time].filter(Boolean).join(', ');
 }
