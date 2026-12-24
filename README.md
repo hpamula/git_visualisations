@@ -1,8 +1,9 @@
 # git-visualisations
 
 A small local web tool that shows the versions of a git repository, the files of any
-version with their sizes, and what differs between two versions. It reads clones you
-already have, runs on your own machine and has no runtime dependencies.
+version with their sizes and how often they change, and what differs between two versions or
+between two groups of repositories. It reads clones you already have, runs on your own
+machine and has no runtime dependencies.
 
 ## Run
 
@@ -23,31 +24,93 @@ node bin/git-visualisations.mjs --print-password
 
 The interface is in Polish; all its texts are in `public/strings.mjs`.
 
-- On the left every version (commit) of every branch and tag, newest first. Each is a bar
-  that shows the size of the whole repository in that version; the largest version takes the
-  full width. Point at a bar, or move with the arrow keys, to see its subject, date, tags and
-  size in the header. Click a version to see its files; click the dot on the left of another
-  one, or click it with Ctrl or Shift, to compare the two.
-- In the middle one thin bar per file, in the order of directories and indented by depth.
-  Its length shows the size, on a base-2 logarithmic or a linear scale. All bars shown share
-  one unit, chosen so that the one reaching furthest ends at the right edge; lengths can be
-  compared at any depth.
-- Files can also be listed from the largest one ("największe"). Only the order changes: every
-  bar keeps its indent and its length. In a comparison the larger of the two sizes counts.
-- Point at a bar, or move with the arrow keys, to see the full name and the size in the header.
-  Above it is the size of the whole repository, in a comparison in both versions.
-- Click a file, or press Enter or Space on a bar, to pick it: the names and sizes of all picked
-  files are in one field below the list, ready to copy. Esc puts them all back.
-- The colour is the file's extension. The five most popular ones have their own colours, the
-  same in every repository and version; the legend is in the header.
-- In a comparison a bar has a common part and a part that was added or removed. Files without
-  changes are hidden, or shown as thinner bars.
-- The other view, "nazwy", has the name of every file inside a frame as long as the file is
-  large. The largest file shown takes the full width. Versions are then listed by subject,
-  each with a thin bar below. The view and the scale are the same for files and versions; both
-  are remembered in the browser, and so is the order of files.
-- A light and a dark theme share one small palette, and every colour can be changed.
-- The button "skróty" lists all keyboard shortcuts.
+**Versions** are on the left: every commit of every branch and tag, newest first. Each is a
+bar that shows the size of the whole repository in that version; the largest one takes the
+full width. Click a version to see its files. Click the squares before another one, or click
+it with Ctrl or Shift, to compare the two.
+
+**Files** are in the middle, one thin bar each, indented by depth. The length shows the size,
+on a base-2 logarithmic or a linear scale ("skala"). All bars share one unit, chosen so that
+the one reaching furthest ends at the right edge; lengths can be compared at any depth. The
+colour is the extension: the five most popular ones have their own colours, the same in every
+repository and version, and all others are grey.
+
+**Pointing** at a bar, or moving to it with the arrow keys, shows its full name and its size in
+the header. It also works from one list to the other: point at a version to see which files it
+changed, or at a file to see which versions changed it. **Clicking** a file picks it: versions
+that changed any picked file turn white, and the names and sizes of all picked files are in one
+field below the list, ready to copy. A click on a line of the field shows its file in the list.
+
+Two squares before every row show this; pointing changes nothing else in the lists:
+
+| square | lit | otherwise |
+|---|---|---|
+| first | the file is picked, the version is shown | a grey dot |
+| second | the row is pointed at, or has to do with the row pointed at in the other list | nothing |
+
+Marks over the scrollbar show where such rows are, also far out of sight: in its left half those
+that have to do with picked files, in the right half with what is pointed at.
+
+**Descriptions** ("opisy") put the name of every file inside a frame as long as its bar, and the
+subject, the date and the tags of every version above its bar. Without them there are only bars.
+
+**The order** of files ("kolejność") is one of:
+
+- "foldery": by directories, in each its files first;
+- "największe": from the largest one, in a comparison by the larger of the copies;
+- "często zmieniane": from the one that changes most often. Every bar gets another one below for
+  that, always on a linear scale. The percentage says in how many of the commits during which the file existed it was
+  changed. All commits that lead to the shown version count, except merges; the commit that adds
+  a file is not a change of it. The list waits for the history of all repositories on the screen.
+  When it cannot be read, files stay in the order of directories and the header says so.
+
+**Colours of what can be clicked** are the same everywhere. Blue does something. Pink can be
+clicked, too, but would change nothing: the chosen option, the open repository, the only version
+that is shown. There is a light and a dark theme, and every colour can be changed ("kolory").
+
+The view, the scale, the order, the height of bars, the theme and the colours are remembered in
+the browser.
+
+### Comparing
+
+A comparison has a bar for every copy of a file: above, in red, the one from the older version or
+from group 1, below, in green, the one from the newer version or from group 2. A file that is the
+same on both sides has one grey bar, exactly twice as high. "różnice" hides such files,
+"wszystkie" shows them. Files are the same when git has the same id for their contents. When a
+file is missing on one side, but another one there has the same contents, its name is next to the
+sizes ("taka sama treść").
+
+Two **groups of repositories** are compared in the same way, as if each group was one repository.
+Put repositories into them with the buttons 1 and 2 next to their names; pressing a button again
+takes the repository out. Copies of a file in several repositories of one group lie one below the
+other, and every repository has its own colour, up to seven of them. Each takes part with its
+newest version, or with the one chosen in its list; the header then names that version. A click on
+the name of a repository in a group opens its list, one outside the groups ends the comparison.
+
+The address says which versions are on the screen, so it can be kept and opened again:
+
+```
+#repo=orchard&v=<sha>                     a version; without v the newest one
+#repo=orchard&v=latest,<sha>              two versions compared
+#repo=orchard&g1=orchard&g2=meadow,thicket@<sha>
+                                          groups; without @<sha> the newest version
+```
+
+### Keys
+
+The button "skróty" lists them all.
+
+| key | what it does |
+|---|---|
+| ↑ ↓, Home, End | go through the list that has the focus; in files also PgUp and PgDn |
+| Enter | shows the version, picks the file or puts it back |
+| Space | adds the version to the comparison or takes it out; for files, and for versions while groups are compared, the same as Enter |
+| Esc | puts all picked files back |
+| + − 0 | higher bars, lower bars, the default height; without descriptions |
+| B | hides the left panel or brings it back |
+| Tab | goes to the next button or list |
+
+### Extensions
 
 The popularity of an extension is the sum of its shares among the files of each configured
 repository, in the newest version of the default branch, so a large repository weighs as much
@@ -96,7 +159,7 @@ clone too; a tag deleted there stays in the clone.
 ## Use it from another computer
 
 The server listens on 127.0.0.1 only. Reach it through an SSH tunnel; the local port can
-be any free one:
+be any free one. Long answers are compressed, so the tunnel need not do it:
 
 ```sh
 ssh -N -L 4777:127.0.0.1:4777 user@server
