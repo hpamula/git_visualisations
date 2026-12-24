@@ -5,14 +5,15 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { extensionShares } from './extensions.mjs';
-import { git, gitOrNull, splitNul } from './git.mjs';
+import { git, gitOrNull, linesOf, splitNul } from './git.mjs';
 import { describeHistory } from './history.mjs';
-import { totalSizes } from './totals.mjs';
+import { readChanges, settle, totalSizes } from './totals.mjs';
 import { compareTrees, parseTree, sortByPath } from './tree.mjs';
 
 const FETCH_TIMEOUT_MS = 300_000;
 const SIZE_WAIT_MS = 30_000;
 const PACK_IDLE_MS = 1000;
+const COMMITS_AT_ONCE = 2000; // bounds the memory for what they changed, and the time spent on it without a pause
 // Gives up on a silent HTTP connection long before the limit for a slow one.
 const HTTP_STALL = ['-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30'];
 const SHA = /^[0-9a-f]{40}$/;
@@ -72,7 +73,10 @@ class Repository {
   #history = { fingerprint: null };
   #extensions = { sha: null, shares: new Map() };
   #sizes = new Map(); // blob id -> bytes
+  #changes = new Map(); // commit -> { parent, bytes, unknown }: what it changed, see totals.mjs
   #totals = { history: null }; // the last answer of versionSizes(), when nothing was missing in it
+  #lastCount = Promise.resolve(); // the end of the last count of versions
+  #nextCount = null; // the one that has not begun yet
   #queue = Promise.resolve(); // everything that talks to the remote, one at a time
   #reads = new Set(); // file lists being prepared
   #refreshing = null;
@@ -116,30 +120,16 @@ class Repository {
 
   /**
    * The size of every version: the sum of its files, null when some of them are not in the clone.
-   * Nothing is fetched for this.
+   * Nothing is fetched for this. Calls made while the versions are being counted share one more count,
+   * which knows also what has come to the clone in the meantime.
    */
-  async versionSizes() {
-    const history = await this.#loadHistory();
-    if (this.#totals.history !== history) {
-      const { firstParents } = history;
-      const pairs = [...firstParents].map(([sha, parent]) => (parent ? `${sha} ${parent}\n` : `${sha}\n`)).join('');
-      const [differences, objects] = await Promise.all([
-        // Submodules have no size, and for their settings git would read a file that a clone may lack.
-        this.#git(['diff-tree', '--stdin', '-r', '--root', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=all'],
-          { input: pairs }),
-        this.#git(['cat-file', '--batch-all-objects', '--unordered', '--buffer',
-          '--batch-check=%(objecttype) %(objectname) %(objectsize)']),
-      ]);
-      for (const line of lines(objects)) {
-        const [type, oid, size] = line.split(' ');
-        if (type === 'blob') this.#sizes.set(oid, Number(size));
-      }
-      const totals = totalSizes(differences, firstParents, this.#sizes);
-      const sizes = [...totals].map(([sha, size]) => ({ sha, size }));
-      if (sizes.some(({ size }) => size === null)) return { sizes };
-      this.#totals = { history, sizes };
-    }
-    return { sizes: this.#totals.sizes };
+  versionSizes() {
+    this.#nextCount ??= this.#lastCount.then(() => {
+      this.#nextCount = null;
+      return this.#countVersions();
+    });
+    this.#lastCount = this.#nextCount.catch(() => {});
+    return this.#nextCount;
   }
 
   /** Shares of extensions in the newest version of the default branch. Needs no file contents. */
@@ -337,6 +327,53 @@ class Repository {
   async #isPartialClone() {
     const value = await gitOrNull(this.#location, ['config', '--type=bool', '--get', 'remote.origin.promisor']);
     return value?.toString().trim() === 'true';
+  }
+
+  // --- sizes of versions
+
+  async #countVersions() {
+    const history = await this.#loadHistory();
+    if (this.#totals.history !== history) {
+      const { firstParents } = history;
+      await Promise.all([this.#loadAllSizes(), this.#loadChanges(firstParents)]);
+      for (const change of this.#changes.values()) settle(change, this.#sizes);
+      const sizes = [...totalSizes(firstParents, this.#changes)].map(([sha, size]) => ({ sha, size }));
+      if (sizes.some(({ size }) => size === null)) return { sizes };
+      this.#totals = { history, sizes };
+    }
+    return { sizes: this.#totals.sizes };
+  }
+
+  /** Fills #sizes with everything that the clone has. */
+  async #loadAllSizes() {
+    const objects = await this.#git(['cat-file', '--batch-all-objects', '--unordered', '--buffer',
+      '--batch-check=%(objecttype) %(objectname) %(objectsize)']);
+    for (const line of linesOf(objects)) {
+      if (!line.startsWith('blob ')) continue;
+      const [, oid, size] = line.split(' ');
+      if (!this.#sizes.has(oid)) this.#sizes.set(oid, Number(size));
+    }
+  }
+
+  /** Makes #changes hold exactly the given commits. Only those that are new there are read. */
+  async #loadChanges(firstParents) {
+    for (const [sha, { parent }] of this.#changes) {
+      if (!firstParents.has(sha) || firstParents.get(sha) !== parent) this.#changes.delete(sha);
+    }
+    const added = [...firstParents].filter(([sha]) => !this.#changes.has(sha));
+    for (let start = 0; start < added.length; start += COMMITS_AT_ONCE) {
+      const part = added.slice(start, start + COMMITS_AT_ONCE);
+      const changes = readChanges(await this.#git(
+        // Submodules have no size, and for their settings git would read a file that a clone may lack.
+        ['diff-tree', '--stdin', '-r', '--root', '--raw', '--no-abbrev', '--no-renames', '--ignore-submodules=all'],
+        { input: part.map(([sha, parent]) => (parent ? `${sha} ${parent}\n` : `${sha}\n`)).join('') },
+      ));
+      for (const [sha, parent] of part) {
+        const change = { parent, bytes: 0, unknown: [], ...changes.get(sha) }; // git says nothing about a commit without changes
+        settle(change, this.#sizes); // the sooner, the less has to be remembered
+        this.#changes.set(sha, change);
+      }
+    }
   }
 
   // --- refresh

@@ -1,7 +1,8 @@
 // How the sizes of whole versions follow from what git says each commit changed.
 import assert from 'node:assert/strict';
+import { constants } from 'node:buffer';
 import { test } from 'node:test';
-import { totalSizes } from '../../src/totals.mjs';
+import { readChanges, settle, totalSizes } from '../../src/totals.mjs';
 
 const FILE = '100644';
 const SUBMODULE = '160000';
@@ -17,7 +18,13 @@ const output = (...commits) => Buffer.from(commits.map(([sha, ...files]) => [
 
 const [A, B, C] = ['a', 'b', 'd'].map(oid);
 const SIZES = new Map([[A, 10], [B, 200], [C, 0]]);
-const totals = (differences, firstParents, sizes = SIZES) => Object.fromEntries(totalSizes(differences, new Map(firstParents), sizes));
+
+function countAll(differences, firstParents, sizes) {
+  const changes = readChanges(differences);
+  for (const change of changes.values()) settle(change, sizes);
+  return totalSizes(firstParents, changes);
+}
+const totals = (differences, firstParents, sizes = SIZES) => Object.fromEntries(countAll(differences, new Map(firstParents), sizes));
 
 test('a version has the size of its first parent and what the commit changed', () => {
   assert.deepEqual(totals(
@@ -72,8 +79,33 @@ test('a linear history of 100 000 commits is handled', (t) => {
   const count = 100_000;
   const commits = Array.from({ length: count }, (_, i) => commit(count - i));
   const start = performance.now();
-  const result = totalSizes(output(...commits.map((sha) => [sha, [NONE, A]])), new Map(commits.map((sha, i) => [sha, commits[i + 1]])), SIZES);
+  const result = countAll(output(...commits.map((sha) => [sha, [NONE, A]])), new Map(commits.map((sha, i) => [sha, commits[i + 1]])), SIZES);
   t.diagnostic(`${Math.round(performance.now() - start)} ms`);
   assert.equal(result.size, count);
   assert.equal(result.get(commits[0]), count * 10);
+});
+
+test('sizes that become known later are counted then, each of them once', () => {
+  const late = oid('e');
+  const changes = readChanges(output([commit(2), [late, NONE], [NONE, B]], [commit(1), [NONE, A], [NONE, late]]));
+  const firstParents = new Map([[commit(2), commit(1)], [commit(1), undefined]]);
+  const known = new Map(SIZES);
+  const count = () => {
+    for (const change of changes.values()) settle(change, known);
+    return Object.fromEntries(totalSizes(firstParents, changes));
+  };
+  assert.deepEqual(count(), { [commit(1)]: null, [commit(2)]: 210 });
+  known.set(late, 7);
+  for (let i = 0; i < 2; i += 1) assert.deepEqual(count(), { [commit(1)]: 17, [commit(2)]: 210 });
+});
+
+test('output that does not fit into one string', () => {
+  // The zeros between two lines stand for a path; the system gives such memory for free.
+  const [before, after] = [output([commit(1), [NONE, A]]), output([commit(2), [NONE, B]])];
+  const long = Buffer.alloc(constants.MAX_STRING_LENGTH + 1000);
+  before.copy(long, 0, 0, before.length - 1);
+  long.write('\n', long.length - after.length - 1);
+  after.copy(long, long.length - after.length);
+  assert.throws(() => long.toString('latin1'), { code: 'ERR_STRING_TOO_LONG' });
+  assert.deepEqual(totals(long, [[commit(2), commit(1)], [commit(1), undefined]]), { [commit(1)]: 10, [commit(2)]: 210 });
 });

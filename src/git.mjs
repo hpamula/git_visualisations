@@ -140,3 +140,17 @@ export function splitNul(buffer) {
   }
   return parts;
 }
+
+/**
+ * The lines of ASCII output, each as a string of its own. The whole of it may be longer than a string can be,
+ * and a part cut out of a long string keeps all of it in memory. `length` leaves out the end of longer lines.
+ */
+export function* linesOf(buffer, length = Infinity) {
+  let start = 0;
+  while (start < buffer.length) {
+    const next = buffer.indexOf(10, start);
+    const end = next === -1 ? buffer.length : next;
+    yield buffer.toString('latin1', start, Math.min(end, start + length));
+    start = end + 1;
+  }
+}
