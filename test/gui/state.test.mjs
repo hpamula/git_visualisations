@@ -9,7 +9,8 @@ import { largest, orders } from '../../public/scale.mjs';
 import { strings } from '../../public/strings.mjs';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkMarks, eventually, litRows, pickOption, pointAtNothing, rowPlace, selectedShas, setUp, title, together, touchedVersions, versions, waitForFiles,
+  checkMarks, eventually, litRows, nextFrame, pickOption, pointAtNothing, rowPlace, selectedShas, setUp, title, together, touchedVersions,
+  versions, waitForFiles,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -500,13 +501,12 @@ together('marks and texts', () => {
     await pointAtNothing(page);
     await eventually(async () => (await touchedVersions(page)).length > 0, true);
     const picked = await touchedVersions(page);
-    const frames = () => page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
     await checkMarks(page, 'versions', { picked });
     await page.getByText('skróty', { exact: true }).click();
-    await frames(); // the observer of the size runs with the next one
+    await nextFrame(page);
     await checkMarks(page, 'versions', { picked }, 'less room for the list');
     await page.setViewportSize({ width: 1440, height: 700 });
-    await frames();
+    await nextFrame(page);
     await checkMarks(page, 'versions', { picked }, 'a lower window');
 
     // Rows of another height may be too many for the list, or few enough.

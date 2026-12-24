@@ -121,6 +121,9 @@ export async function waitForFiles(page, subject) {
 export const selectedShas = (page) => page.locator('.version[aria-selected=true]')
   .evaluateAll((rows) => rows.map((row) => row.dataset.sha));
 
+// What an observer of sizes does is there with the next frame, and so is all that is painted.
+export const nextFrame = (page) => page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+
 // For what comes after a while: asks until the answer is as expected.
 export async function eventually(ask, expected, message) {
   const end = Date.now() + 5000;
@@ -276,7 +279,7 @@ export const litRows = (page, kind) => page.locator(`.${kind}`).evaluate((list) 
 // Indexes of the versions that changed a picked file. Their bars are white, and no others are; one of unknown size has none.
 export const touchedVersions = (page) => page.locator('.versions').evaluate((list) => {
   const white = getComputedStyle(document.documentElement).color;
-  return [...list.children].flatMap((row, index) => {
+  return [...list.querySelectorAll('.version')].flatMap((row, index) => {
     const isTouched = row.classList.contains('touched');
     const bar = row.querySelector('.part');
     if (bar && (getComputedStyle(bar).backgroundColor === white) !== isTouched) return [`${index}: ${isTouched ? 'is not' : 'should not be'} white`];

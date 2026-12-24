@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkMarks, checkSquares, COLOURS, eventually, GUTTER, litRows, openGarden, openGardenComparison, paintedBefore, pickOption, pickView, pixel,
+  checkMarks, checkSquares, COLOURS, eventually, GUTTER, litRows, nextFrame, openGarden, openGardenComparison, paintedBefore, pickOption, pickView, pixel,
   pointAtNothing, readPixels, rgb, rowPlace, selectedShas, setUp, THEMES, together, touchedVersions, versions, waitForFiles,
 } from './browser.mjs';
 
@@ -35,7 +35,8 @@ async function relationsIn(page, repo) {
   const changed = repo.commits.map((_, index) => differences[index].map(({ path }) => path)).reverse(); // the newest first
   const labels = await page.locator('.file').evaluateAll((rows) => rows.map((row) => row.ariaLabel.replace(/^[+−~] /, '')));
   // Hidden characters make no difference to those that are looked for here.
-  const visible = (path) => path.replace('\n', '↵').replace('\u0007', '<U+0007>').replace('\u202E', '<U+202E>').replace(/ +$/, (spaces) => '␣'.repeat(spaces.length));
+  const visible = (path) => path.replace('\n', '↵').replace('\u0007', '<U+0007>').replace('\u202E', '<U+202E>')
+    .replace(/ +$/, (spaces) => '␣'.repeat(spaces.length));
   const all = new Map([...new Set(changed.flat())].map((path) => [visible(path), path]));
   const paths = labels.map((label) => all.get(label.replace(/, (?:[\d.]+ [KM]?B|brak treści)(?:,| →| {2}|$).*$/, '')));
   assert.equal(new Set(paths).size, labels.length);
@@ -345,7 +346,7 @@ together('what is picked stands out for as long as it is picked', () => {
       await checkMarks(page, 'files', { pointed: version === undefined ? [] : files }, message);
     };
     const picture = async () => {
-      await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+      await nextFrame(page);
       return page.screenshot();
     };
     await versions(page).nth(own).evaluate((row) => row.scrollIntoView({ block: 'center' }));

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  checkSquares, colorOf, COLOURS, comparison, GUTTER, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pickView,
+  checkSquares, colorOf, COLOURS, comparison, GUTTER, headerHeight, inComparison, inOneVersion, nextFrame, openGardenComparison, pickOption, pickView,
   pointAtNothing, readPixels, rgb, rowPlace, SCALES, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
@@ -94,7 +94,7 @@ together('bars', () => {
 
         const first = await page.locator('.file').first().elementHandle();
         await page.setViewportSize({ width: width - 137, height: 700 });
-        await page.waitForTimeout(50); // the observer of the size runs with the next frame
+        await nextFrame(page);
         const narrower = checkBars(await measure(page), files, inOneVersion, 'liniowa', theme);
         assert.ok(narrower < inLinear);
         assert.ok(await first.evaluate((row) => row.isConnected), 'a new width does not rebuild the rows');
@@ -146,7 +146,7 @@ together('bars', () => {
     await page.setViewportSize({ width: 1000, height: 900 });
     await page.waitForFunction(() => parseFloat(document.querySelector('.files').style.getPropertyValue('--unit')) > 100);
     await page.setViewportSize({ width: 325, height: 900 });
-    await page.waitForTimeout(50);
+    await nextFrame(page);
     await check();
     assert.deepEqual(problems, []);
   });

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  openGarden, openGardenComparison, pickOption, pickView, readPixels, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
+  nextFrame, openGarden, openGardenComparison, pickOption, pickView, readPixels, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
   WIDTHS,
 } from './browser.mjs';
 
@@ -69,7 +69,7 @@ together('Escape', () => {
     const { page, problems } = await openGarden(shared, t, { view });
     await page.locator('.version .part').first().waitFor({ state: 'attached' });
     const picture = async () => {
-      await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+      await nextFrame(page);
       return Buffer.from((await readPixels(page)).pixels.buffer);
     };
     const check = async (name, before, ...keys) => {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  comparison, GUTTER, headerHeight, inComparison, inOneVersion, openGardenComparison, pickOption, pointAtNothing, readPixels, SCALES, setUp,
+  comparison, GUTTER, headerHeight, inComparison, inOneVersion, nextFrame, openGardenComparison, pickOption, pointAtNothing, readPixels, SCALES, setUp,
   together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
@@ -139,6 +139,7 @@ together('layout', () => {
         const { thin } = checkRows(await measure(page), files, inOneVersion, 'liniowa');
         assert.ok(thin > 1000, 'typical files are thinner than a pixel: no minimum');
         await page.setViewportSize({ width: width - 137, height: 700 });
+        await nextFrame(page);
         checkRows(await measure(page), files, inOneVersion, 'liniowa');
         assert.deepEqual(problems, []);
       });

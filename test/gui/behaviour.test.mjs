@@ -443,14 +443,14 @@ together('behaviour', () => {
     await versions(page).nth(2).locator('.check').click();
     await waitForFiles(page, '→');
     await page.getByText('wszystkie', { exact: true }).click();
-    // Some sizes are missing, so the comparison is asked for again after a refresh.
+    // Some sizes are missing in the newer version, so its files are asked for again after a refresh.
     const asked = mock.requests.length;
     const again = page.waitForResponse('**/files/**');
     await page.getByText('odśwież', { exact: true }).evaluate((button) => button.click());
     await again;
     await page.waitForTimeout(200);
     await waitForFiles(page, '→');
-    assert.equal(mock.requests.slice(asked).filter((request) => request.includes('/files/')).length, 2, 'both versions');
+    assert.deepEqual(mock.requests.slice(asked).filter((request) => request.includes('/files/')), [`GET /api/repos/garden/files/${shasOf(mock, 'garden')[0]}`]);
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'wszystkie');
   });
 

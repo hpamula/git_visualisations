@@ -37,8 +37,9 @@ function when({ time }) {
 // Every row; those out of sight are drawn for the measurement.
 const measure = async (page) => JSON.parse(await page.locator('.versions').evaluate((list, start) => {
   const { left } = list.getBoundingClientRect();
-  const rows = [...list.children];
-  rows.forEach((row) => row.style.setProperty('content-visibility', 'visible'));
+  const rows = [...list.querySelectorAll('.version')];
+  const skipped = [...list.querySelectorAll('*')].filter((element) => getComputedStyle(element).contentVisibility === 'auto');
+  skipped.forEach((element) => element.style.setProperty('content-visibility', 'visible'));
   const result = rows.map((row) => {
     const box = row.getBoundingClientRect();
     return {
@@ -53,7 +54,7 @@ const measure = async (page) => JSON.parse(await page.locator('.versions').evalu
       }),
     };
   });
-  rows.forEach((row) => row.style.removeProperty('content-visibility'));
+  skipped.forEach((element) => element.style.removeProperty('content-visibility'));
   return JSON.stringify(result);
 }, GUTTER.versions));
 
@@ -230,7 +231,7 @@ together('bars of versions', () => {
       const text = await pointedText(page);
       assert.ok(text.startsWith(`${list[index].subject}  ${list[index].sha.slice(0, 8)}  `) && text.includes(`  ${inWords(sizes[index])}  `), text);
       const { top, bottom, view } = await versions(page).nth(index).evaluate((row) => ({
-        ...row.getBoundingClientRect().toJSON(), view: row.parentElement.getBoundingClientRect().toJSON(),
+        ...row.getBoundingClientRect().toJSON(), view: row.closest('.versions').getBoundingClientRect().toJSON(),
       }));
       assert.ok(top >= view.top && bottom <= view.bottom, `row ${index} is in sight`);
     };
@@ -359,7 +360,7 @@ together('bars of versions', () => {
     await page.locator('.versions').evaluate((list) => { list.scrollTop = 6 * 700; });
     const place = () => page.locator('.versions').evaluate((list) => {
       const { top, bottom } = list.getBoundingClientRect();
-      return { top, bottom, scrolled: list.scrollTop, row: list.children[720].getBoundingClientRect().top };
+      return { top, bottom, scrolled: list.scrollTop, row: list.querySelectorAll('.version')[720].getBoundingClientRect().top };
     });
     const before = await place();
     for (const index of [705, 720, 721, 760, 730]) {
@@ -389,7 +390,7 @@ together('bars of versions', () => {
     await waitForFiles(page, /./);
     const first = () => page.locator('.versions').evaluate((list) => {
       const { top } = list.getBoundingClientRect();
-      return [...list.children].findIndex((row) => row.getBoundingClientRect().bottom > top);
+      return [...list.querySelectorAll('.version')].findIndex((row) => row.getBoundingClientRect().bottom > top);
     });
     for (const index of [0, 500, 1500]) {
       await page.locator('.versions').evaluate((list, top) => { list.scrollTop = top; }, index * ROW);
@@ -420,7 +421,7 @@ together('bars of versions', () => {
     });
     await waitForFiles(page, 'Change 99');
     const isSeen = (index) => versions(page).nth(index).evaluate((row) => {
-      const [box, list] = [row, row.parentElement].map((element) => element.getBoundingClientRect());
+      const [box, list] = [row, row.closest('.versions')].map((element) => element.getBoundingClientRect());
       return box.top >= list.top && box.bottom <= list.bottom;
     });
     await versions(page).nth(60).click();

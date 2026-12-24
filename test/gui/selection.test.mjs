@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { HOSTILE } from '../support/mock-server.mjs';
 import {
-  checkSquares, GUTTER, headerHeight, openGarden, openGardenComparison, pickOption, pickView, pointAtNothing, readPixels, rowPlace, setUp, title,
+  checkSquares, GUTTER, headerHeight, nextFrame, openGarden, openGardenComparison, pickOption, pickView, pointAtNothing, readPixels, rowPlace, setUp, title,
   together, versions, waitForFiles,
 } from './browser.mjs';
 
@@ -492,7 +492,7 @@ together('selection', () => {
         const before = await look(index, y);
         assert.ok(before.isUnder);
         await page.mouse.click(x + 300, y);
-        await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+        await nextFrame(page);
         assert.deepEqual(await look(index, y), before, `row ${index}, click ${count}`);
         assert.equal(await headerHeight(page), height);
       }
@@ -530,7 +530,7 @@ together('selection', () => {
     const { width, scrolls } = await look();
     assert.equal(scrolls, false);
     await clickRow(page, 5);
-    await page.waitForTimeout(50); // the observer of the size runs with the next frame
+    await nextFrame(page);
     assert.deepEqual(await look(), { width, scrolls: true });
   });
 
