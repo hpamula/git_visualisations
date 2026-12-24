@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createRandom, FakeRepo } from '../support/mock-server.mjs';
 import {
-  checkSquares, COLOURS, GUTTER, nextFrame, openGarden, openGardenComparison, pickOption, pickView, pointAtNothing, readPixels, rgb, rowPlace, setUp, together,
-  THEMES, versions, waitForFiles, WIDTHS,
+  checkSquares, COLOURS, eventually, GUTTER, nextFrame, openGarden, openGardenComparison, pickedLines, pickOption, pickView, pointAtNothing, readPixels, repaint, rgb,
+  rowPlace, setUp, together, THEMES, versions, waitForFiles, WIDTHS,
 } from './browser.mjs';
 
 const shared = setUp();
@@ -22,19 +22,13 @@ const storage = (theme) => ({
 
 // With the letters taken away, no blended pixel is allowed: returns the colours of a screenshot.
 async function coloursWithoutText(page) {
-  await page.evaluate(async () => {
+  await page.evaluate(() => {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(`*, *::selection { color: transparent !important; -webkit-text-fill-color: transparent !important;
       text-decoration: none !important; }`);
     document.adoptedStyleSheets = [sheet];
-    // A smoothed letter can leave a trace just outside its own box, so the whole page is painted again.
-    const root = document.documentElement;
-    const frames = () => new Promise((resolve) => { requestAnimationFrame(() => requestAnimationFrame(resolve)); });
-    root.style.backgroundColor = 'red';
-    await frames();
-    root.style.removeProperty('background-color');
-    await frames();
   });
+  await repaint(page);
   const { pixels } = await readPixels(page);
   await page.evaluate(() => { document.adoptedStyleSheets = []; });
   return [...new Set(pixels)].map((pixel) => `#${pixel.toString(16).padStart(6, '0')}`);
@@ -57,9 +51,19 @@ together('palette', () => {
 
         await waitForFiles(page, /./);
         await versions(page).nth(1).hover();
-        await check('a version pointed at', [bg, fg, accent, current, ...extensions], palette[theme]);
+        await check('a version pointed at', [bg, fg, accent, ...extensions], palette[theme]);
         await page.locator('.file').nth(20).hover();
-        await check('a file pointed at', [bg, fg, accent, current, ...extensions], palette[theme]);
+        await check('a file pointed at', [bg, fg, accent, ...extensions], palette[theme]);
+        // The bar of a version that a click would change nothing for: one without picked files, while Ctrl is held, or the
+        // one that is shown, while picked files are locked.
+        await page.locator('.file').nth(20).click();
+        await page.waitForFunction(() => document.querySelector('.version.touched'));
+        await page.keyboard.down('Control');
+        await check('Ctrl held', [bg, fg, current, ...extensions], palette[theme]);
+        await page.keyboard.up('Control');
+        await page.keyboard.press('Escape');
+        await page.locator('.selection').getByText('tak', { exact: true }).click();
+        await check('the lock', [bg, fg, accent, current, ...extensions], palette[theme]);
         await pickView(page, 'names');
         await check('names', [bg, accent, current, ...extensions], palette[theme]);
 
@@ -164,7 +168,7 @@ together('palette', () => {
       const expected = {
         '.facts .added': 'added', '.facts .removed': 'removed', '.facts .changed': 'fg', '.legend > span': 'fg',
         '.sign.added': 'added', '.sign.removed': 'removed', '.sign.changed': 'fg',
-        '.directory': 'muted', '.fact': 'muted', '.base': 'accent', '.details': 'muted', '.slash': 'muted',
+        '.directory': 'muted', '.fact': 'muted', '.base': 'accent', '.selection .facts': 'muted', '.details': 'muted', '.slash': 'muted',
         '.version[aria-selected=true] .subject': 'accent', '.version[aria-selected=false] .subject': 'accent',
         '.repos [aria-pressed=true]': 'current', '.repos [aria-pressed=false]': 'accent',
       };
@@ -305,13 +309,14 @@ function addRepos(server) {
   for (let i = 1; i < 200; i += 1) forest.commit(`Water tree ${i}`, { [`tree-${i}.txt`]: 2000 + i });
 }
 
-// Everything that is seen, in the order of the page: { name, colour, isLink }; texts and what fields hold with their colours,
-// and elements with those of their backgrounds. Those that can be clicked are kept in the page as `links`, in the same order.
+// Everything that is seen, in the order of the page: { name, colour, isLink, isPicking }; texts and what fields hold with their
+// colours, and elements with those of their backgrounds. Those that can be clicked are kept in the page as `links`, in the same
+// order; `isPicking` tells which of them add files to the picked ones, and take them away with Ctrl.
 const paintedThings = (page) => page.evaluate(() => {
   const found = [];
   window.links = [];
   const add = (name, element, colour, isLink) => {
-    found.push({ name, colour, isLink });
+    found.push({ name, colour, isLink, isPicking: isLink && element.closest('.version, .types, .file') !== null });
     if (isLink) window.links.push(element);
   };
   const isSeen = (element) => element.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true });
@@ -338,16 +343,17 @@ const paintedThings = (page) => page.evaluate(() => {
   return found;
 });
 
-// `expected` has the names of all that should be pink, null when it does not matter. Tells which of `links` are pink.
+// `expected` has the names of all that should be pink, null when it does not matter. Gives back `links`, { name, isPink,
+// isPicking }.
 async function checkColours(page, expected, message) {
   const theme = await page.evaluate(() => document.documentElement.dataset.theme);
   const [blue, pink] = ['accent', 'current'].map((role) => rgb(COLOURS[theme][role]));
   const things = await paintedThings(page);
   const isWrong = ({ colour, isLink }) => [blue, pink].includes(colour) !== isLink;
   assert.deepEqual(things.filter(isWrong), [], `${message}: all that can be clicked is blue or pink, and nothing else is`);
-  const links = things.filter(({ isLink }) => isLink);
-  if (expected) assert.deepEqual(links.filter(({ colour }) => colour === pink).map(({ name }) => name), expected, `${message}: what is pink`);
-  return links.map(({ colour }) => colour === pink);
+  const links = things.filter(({ isLink }) => isLink).map(({ name, colour, isPicking }) => ({ name, isPink: colour === pink, isPicking }));
+  if (expected) assert.deepEqual(links.filter(({ isPink }) => isPink).map(({ name }) => name), expected, `${message}: what is pink`);
+  return links;
 }
 
 const settle = async (page, isRefreshing = false) => {
@@ -356,9 +362,10 @@ const settle = async (page, isRefreshing = false) => {
   await nextFrame(page);
 };
 
-// The address and the whole page: its elements, what fields hold and how far everything is scrolled.
+// The address and the whole page: its elements, what fields hold and how far everything is scrolled. Two things that are not seen
+// do not count: where Tab leads in the list of versions, for every click there takes the focus along, and no room below files.
 const look = (page) => page.evaluate(() => [
-  location.href, history.length, document.title, ...document.documentElement.outerHTML.split(/(?=<)/),
+  location.href, history.length, document.title, ...document.documentElement.outerHTML.replace(/ tabindex="-?\d"| padding-bottom: 0px;/g, '').split(/(?=<)/),
   ...[...document.querySelectorAll('input, textarea')].map(({ value }) => value),
   ...[...document.querySelectorAll('body *')].flatMap(({ scrollTop, scrollLeft }, index) => (scrollTop || scrollLeft ? [[index, scrollTop, scrollLeft]] : [])),
 ]);
@@ -383,85 +390,203 @@ together('the colours of what can be clicked', () => {
     }
   };
   const settings = (page, name) => page.locator('.settings').getByText(name, { exact: true });
+  const type = (page, name) => page.locator('.types').getByText(name, { exact: true });
+  const lock = (page) => page.locator('.selection').getByText('tak', { exact: true });
   const never = (page, address) => page.route(address, () => {}); // no answer until the page is closed
   const field = (page) => page.getByLabel('tło, motyw jasny', { exact: true }).and(page.locator('input'));
+  const countPicked = async (page) => (await pickedLines(page))?.length ?? 0;
   const [orchard, groups] = ['#repo=orchard', '#repo=orchard&g1=thicket&g2=orchard'];
+
+  // The options that are chosen, the types that the newest version does not have, and what waits for picked files.
   const usual = ['ciemny', 'nie', 'foldery', 'log₂'];
   const named = ['ciemny', 'tak', 'foldery', 'log₂'];
+  const missing = ['.css', '.html', '.json'];
+  const types = ['.txt', '.mjs', ...missing, 'pozostałe'];
+  const [nothing, unlocked, locked] = [['kopiuj', 'wyczyść', 'nie'], ['nie'], ['wyczyść', 'tak']];
+  const usually = [...usual, ...missing, ...nothing];
   const newest = ['Trim the orchard', 'bar of Trim the orchard'];
+  const files = ['app.mjs', 'orchard.txt', 'README.md'];
 
-  // Files go like this: app.mjs, orchard.txt, README.md; the newest version changed only the last one.
-  const states = {
-    'one version': { pink: ['orchard', newest[1], ...usual] },
-    'one version, light': { options: { theme: 'light' }, pink: ['orchard', newest[1], 'jasny', ...usual.slice(1)] },
-    'one version with descriptions': { options: { view: 'names' }, pink: ['orchard', ...newest, ...named] },
+  // Files go like this: app.mjs, orchard.txt, README.md; the newest version changed the last one and deleted lib/paths.css, the one
+  // before it changed the first one. `pink` has the names of all that is pink, `taking` of what stays blue while Ctrl is held, of
+  // files, types and versions: they have to do with picked files. Going there again brings back files that were taken away.
+  const lists = {
+    'one version': { pink: ['orchard', ...usually] },
+    'one version, light': { options: { theme: 'light' }, pink: ['orchard', ...usually.with(0, 'jasny')] },
+    'one version with descriptions': { options: { view: 'names' }, pink: ['orchard', ...named, ...missing, ...nothing] },
     'one version with descriptions, by changes, light': {
       options: { view: 'names', theme: 'light' },
       go: (page) => pickOption(page, 'często zmieniane'),
-      pink: ['orchard', ...newest, 'jasny', 'tak', 'często zmieniane', 'log₂'],
+      pink: ['orchard', 'jasny', 'tak', 'często zmieniane', 'log₂', ...missing, ...nothing],
     },
-    'two versions': { go: (page) => versions(page).nth(2).locator('.check').click(), pink: ['orchard', 'ciemny', 'różnice', ...usual.slice(1)] },
+    'two versions': { go: (page) => versions(page).nth(2).locator('.check').click(), pink: ['orchard', 'ciemny', 'różnice', ...usual.slice(1), ...nothing] },
     'two versions with descriptions, by changes': {
       options: { view: 'names' },
       go: async (page) => {
         await versions(page).nth(2).locator('.check').click();
         for (const option of ['wszystkie', 'często zmieniane', 'liniowa']) await pickOption(page, option);
       },
-      pink: ['orchard', 'ciemny', 'wszystkie', 'tak', 'często zmieniane', 'liniowa'],
+      pink: ['orchard', 'ciemny', 'wszystkie', 'tak', 'często zmieniane', 'liniowa', ...nothing],
     },
-    'one group': { address: `${orchard}&g1=thicket`, pink: ['orchard', newest[1], ...usual] },
-    'two groups': { address: groups, pink: ['orchard', newest[1], 'ciemny', 'wszystkie', ...usual.slice(1)] },
+    'one group': { address: `${orchard}&g1=thicket`, pink: ['orchard', ...usually] },
+    'two groups': { address: groups, pink: ['orchard', 'ciemny', 'wszystkie', ...usual.slice(1), ...nothing] },
     'two groups with descriptions, light': {
-      address: groups, options: { view: 'names', theme: 'light' }, pink: ['orchard', ...newest, 'jasny', 'wszystkie', ...named.slice(1)],
+      address: groups, options: { view: 'names', theme: 'light' }, pink: ['orchard', 'jasny', 'wszystkie', ...named.slice(1), ...nothing],
     },
-    'picked files': { go: (page) => pick(page, 0, 1), pink: ['orchard', newest[1], ...usual] },
-    'picked files, one of them from the shown version': { go: (page) => pick(page, 0, 2), pink: ['orchard', ...usual] },
-    'picked files with descriptions': { options: { view: 'names' }, go: (page) => pick(page, 1, 2), pink: ['orchard', newest[0], ...named] },
-    'scrolled lists, and files that were just copied': {
+
+    // A file, all files of a type and the files of a version look the same, whichever way they were picked.
+    'picked files': {
+      go: (page) => pick(page, 0, 1), pink: ['orchard', ...usual, '.txt', '.mjs', ...missing, ...unlocked], taking: ['.txt', '.mjs'],
+    },
+    'picked files, one of them from the shown version': {
+      go: (page) => pick(page, 0, 2), pink: ['orchard', ...usual, '.mjs', ...missing, 'pozostałe', ...unlocked], taking: ['.mjs', 'pozostałe'],
+    },
+    'picked files with descriptions': {
+      options: { view: 'names' },
+      go: (page) => pick(page, 1, 2),
+      pink: ['orchard', ...named, '.txt', ...missing, 'pozostałe', 'orchard.txt', 'README.md', ...unlocked],
+      taking: ['Trim the orchard', 'Begin the orchard', '.txt', 'pozostałe', 'orchard.txt', 'README.md'],
+    },
+    'a picked type, light': {
+      options: { view: 'names', theme: 'light' },
+      go: (page) => type(page, '.mjs').click(),
+      pink: ['orchard', 'jasny', ...named.slice(1), '.mjs', ...missing, 'app.mjs', ...unlocked],
+      taking: ['Water the orchard', 'Begin the orchard', '.mjs', 'app.mjs'],
+    },
+    'the files of the shown version': { // one of them it deleted, so only Ctrl finds something to do for its type
+      options: { view: 'names' },
+      go: async (page) => {
+        await versions(page).nth(0).click();
+        await eventually(() => countPicked(page), 2);
+      },
+      pink: ['orchard', newest[0], ...named, ...missing, 'pozostałe', 'README.md', ...unlocked],
+      taking: ['Trim the orchard', 'Begin the orchard', '.css', 'pozostałe', 'README.md'],
+    },
+    'an older version and its files': {
+      options: { view: 'names' },
+      go: async (page) => {
+        await versions(page).nth(1).click();
+        await waitForFiles(page, 'Water the orchard');
+        await eventually(() => countPicked(page), 1);
+      },
+      pink: ['orchard', 'Water the orchard', ...named, '.mjs', '.html', '.json', 'app.mjs', ...unlocked],
+      taking: ['Water the orchard', 'Begin the orchard', '.mjs', 'app.mjs'],
+    },
+    'picked files of two versions': {
+      options: { view: 'names' },
+      go: async (page) => {
+        if (await page.locator('.version[aria-selected=true]').count() === 1) await versions(page).nth(2).locator('.check').click();
+        await waitForFiles(page, '→');
+        await pick(page, 0);
+      },
+      pink: ['orchard', 'ciemny', 'różnice', ...named.slice(1), 'app.mjs', ...unlocked],
+      taking: ['Water the orchard', 'Begin the orchard', 'app.mjs'],
+    },
+    'picked files of two groups': {
+      address: groups,
+      options: { view: 'names' },
+      go: async (page) => {
+        await versions(page).nth(1).click();
+        await waitForFiles(page, 'porównanie grup repo');
+        await eventually(() => countPicked(page), 1);
+      },
+      pink: ['orchard', 'Water the orchard', 'ciemny', 'wszystkie', ...named.slice(1), 'app.mjs', ...unlocked],
+      taking: ['Water the orchard', 'Begin the orchard', 'app.mjs'],
+    },
+
+    // The lock stops all that would change picked files; a version can still be shown.
+    'nothing picked and locked': { go: (page) => lock(page).click(), pink: ['orchard', newest[1], ...usual, ...types, 'kopiuj', ...locked] },
+    'picked files and locked, with descriptions': {
+      options: { view: 'names' },
+      go: async (page) => {
+        await pick(page, 0, 1);
+        await lock(page).click();
+      },
+      pink: ['orchard', ...newest, ...named, ...types, ...files, ...locked],
+    },
+    'the files of the shown version and locked, light': {
+      options: { view: 'names', theme: 'light' },
+      go: async (page) => {
+        await versions(page).nth(0).click();
+        await eventually(() => countPicked(page), 2);
+        await lock(page).click();
+      },
+      pink: ['orchard', newest[0], 'jasny', ...named.slice(1), ...types, ...files, ...locked],
+    },
+    'picked files of two versions and locked': {
+      options: { view: 'names' },
+      go: async (page) => {
+        await versions(page).nth(2).locator('.check').click();
+        await waitForFiles(page, '→');
+        await pick(page, 0);
+        await lock(page).click();
+      },
+      pink: ['orchard', 'ciemny', 'różnice', ...named.slice(1), 'app.mjs', 'README.md', 'paths.css', ...locked],
+    },
+    'picked files of two groups and locked': {
+      address: groups,
+      go: async (page) => {
+        await pick(page, 0);
+        await lock(page).click();
+      },
+      pink: ['orchard', newest[1], 'ciemny', 'wszystkie', ...usual.slice(1), ...locked],
+    },
+
+    'files that were just copied and are locked': {
+      go: async (page) => {
+        await pick(page, 0, 1);
+        await lock(page).click();
+        await page.locator('.selection').getByText('kopiuj').click();
+        await page.locator('.selection').getByText('naciśnij Ctrl+C').waitFor();
+      },
+      pink: ['orchard', newest[1], ...usual, ...types, ...locked],
+    },
+    'scrolled lists': {
       address: '#repo=forest',
       go: async (page) => {
+        await page.locator('.files').evaluate((list) => { list.scrollTop = 0; });
         await pick(page, 1, 2);
-        await page.locator('.selection').getByText('kopiuj').click();
         await page.evaluate(() => ['.files', '.versions'].forEach((name) => { document.querySelector(name).scrollTop = 100; }));
       },
-      pink: ['forest', 'bar of Water tree 199', ...usual],
+      pink: ['forest', ...usual, '.mjs', ...missing, 'pozostałe', ...unlocked],
+      taking: ['.txt'],
     },
+  };
+  const others = {
     colours: {
       go: async (page) => {
         await settings(page, 'kolory').click();
         await page.locator('.swatch').first().click();
       },
-      pink: ['orchard', newest[1], 'przywróć domyślne', ...usual],
+      pink: ['orchard', 'przywróć domyślne', ...usually],
     },
     'colours, one of them changed': {
       go: async (page) => {
         await settings(page, 'kolory').click();
         await field(page).fill('#fffffe');
       },
-      pink: ['orchard', newest[1], ...usual],
+      pink: ['orchard', ...usually],
     },
     'colours, a wrong value': {
       go: async (page) => {
         await settings(page, 'kolory').click();
         await field(page).fill('#zz');
       },
-      pink: ['orchard', newest[1], ...usual],
+      pink: ['orchard', ...usually],
     },
-    shortcuts: { go: (page) => settings(page, 'skróty').click(), pink: ['orchard', newest[1], ...usual] },
-    'a refresh on its way': {
-      isRefreshing: true, prepare: (page) => never(page, '**/refresh'), pink: ['orchard', 'odśwież', newest[1], ...usual],
-    },
+    shortcuts: { go: (page) => settings(page, 'skróty').click(), pink: ['orchard', ...usually] },
+    'a refresh on its way': { isRefreshing: true, prepare: (page) => never(page, '**/refresh'), pink: ['orchard', 'odśwież', ...usually] },
     'a refresh on its way, of one group': { // the other one can be refreshed again
       address: groups,
       isRefreshing: true,
       prepare: (page) => never(page, '**/thicket/refresh'),
-      pink: ['orchard', newest[1], 'ciemny', 'wszystkie', ...usual.slice(1)],
+      pink: ['orchard', 'ciemny', 'wszystkie', ...usual.slice(1), ...nothing],
     },
     'a refresh on its way, of both groups': {
       address: groups,
       isRefreshing: true,
       prepare: (page) => never(page, '**/refresh'),
-      pink: ['orchard', 'odśwież', newest[1], 'ciemny', 'wszystkie', ...usual.slice(1)],
+      pink: ['orchard', 'odśwież', 'ciemny', 'wszystkie', ...usual.slice(1), ...nothing],
     },
     'a repository without versions': { address: '#repo=meadow', pink: ['meadow', 'ciemny'] },
     'the password': { options: { logIn: false }, pink: ['ciemny'] },
@@ -475,7 +600,10 @@ together('the colours of what can be clicked', () => {
       pink: ['ciemny', 'wejdź'],
     },
   };
-  for (const [name, { address = orchard, options, prepare, go, isRefreshing, pink }] of Object.entries(states)) test(name, async (t) => {
+  const MOST = 30; // clicks for one state; where there are more things to click, they are taken from the whole list
+  const some = (list) => (list.length <= MOST ? list : Array.from({ length: MOST }, (_, i) => list[Math.floor((i * list.length) / MOST)]));
+
+  for (const [name, { address = orchard, options, prepare, go, isRefreshing, pink, taking = [] }] of Object.entries({ ...lists, ...others })) test(name, async (t) => {
     // With a refresh that never ends the page has to be told so before it is opened.
     const { page, problems } = await shared.open(t, { address: prepare ? '#repo=meadow' : address, prepare: addRepos, ...options });
     if (prepare) {
@@ -489,53 +617,90 @@ together('the colours of what can be clicked', () => {
       await page.locator('.file').first().waitFor();
       await page.locator('.version .part').first().waitFor({ state: 'attached' });
     }
-    await settle(page, isRefreshing);
-    await go?.(page);
-    await settle(page, isRefreshing);
-    await pointAtNothing(page);
-    const arePink = await checkColours(page, pink, name);
-
-    // Whatever is pink can be clicked without any effect.
-    for (const [index, isPink] of arePink.entries()) {
-      if (!isPink) continue;
+    const goThere = async () => {
+      await go?.(page);
+      await settle(page, isRefreshing);
+      await pointAtNothing(page);
+    };
+    const click = async (index) => {
       await pointAtLink(page, index);
       await settle(page, isRefreshing);
       const before = await look(page);
       await page.mouse.down();
       await page.mouse.up();
       await settle(page, isRefreshing);
-      assert.deepEqual(await look(page), before, `${name}, link ${index}`);
-    }
-    await pointAtNothing(page);
+      return { before, after: await look(page) };
+    };
+    // Whatever is pink can be clicked without any effect.
+    const checkPink = async (links, message) => {
+      for (const index of some([...links.keys()].filter((at) => links[at].isPink))) {
+        const { before, after } = await click(index);
+        assert.deepEqual(after, before, `${message}, ${links[index].name}`);
+      }
+      await pointAtNothing(page);
+    };
+    await settle(page, isRefreshing);
+    await goThere();
+    const usualLinks = await checkColours(page, pink, name);
+    await checkPink(usualLinks, name);
     await checkColours(page, pink, `${name}, after all clicks`);
+    assert.deepEqual(problems, []);
+    if (name in others) return;
+
+    // With Ctrl it is the same, but files, types and versions tell what would be taken away.
+    const pinkWithCtrl = usualLinks.filter(({ name: own, isPink, isPicking }) => (isPicking ? !taking.includes(own) : isPink)).map((link) => link.name);
+    await page.keyboard.down('Control');
+    const links = await checkColours(page, pinkWithCtrl, `${name}, with Ctrl`);
+    await checkPink(links, `${name}, with Ctrl`);
+    const blue = [...links.keys()].filter((at) => links[at].isPicking && !links[at].isPink);
+    assert.deepEqual(blue.map((at) => links[at].name), taking, `${name}, with Ctrl: what is blue`);
+    for (const index of blue) {
+      const picked = await countPicked(page);
+      const { before, after } = await click(index);
+      assert.ok(await countPicked(page) < picked, `${name}, with Ctrl: ${links[index].name} takes files away`);
+      assert.equal(after[0], before[0], 'the same version stays on the screen');
+      await page.keyboard.up('Control');
+      await goThere();
+      await page.keyboard.down('Control');
+      await checkColours(page, pinkWithCtrl, `${name}, picked again after ${links[index].name}`);
+    }
+    await page.keyboard.up('Control');
+    await checkColours(page, pink, `${name}, without Ctrl again`);
     assert.deepEqual(problems, []);
   });
 
-  for (const seed of [1, 2]) test(`whatever is clicked, one after another: blue does something, pink does not: ${seed}`, async (t) => {
-    const { mock, page, problems } = await shared.open(t, { address: orchard, prepare: addRepos });
+  // With and without descriptions; for some of the clicks Ctrl is held.
+  for (const [seed, view] of [[1, 'bars'], [2, 'names'], [3, 'names']]) test(`whatever is clicked, one after another: blue does something, pink does not: ${view}, ${seed}`, async (t) => {
+    const { mock, page, problems } = await shared.open(t, { address: orchard, prepare: addRepos, view });
     await page.locator('.file').first().waitFor();
     await settle(page);
     await pick(page, 1);
     const random = createRandom(seed);
     const clicked = [];
     for (let i = 0; i < 40; i += 1) {
-      const arePink = await checkColours(page, null, clicked.join(', '));
-      const index = Math.floor(random() * arePink.length);
+      const isHeld = random() < 0.4;
+      if (isHeld) await page.keyboard.down('Control');
+      const links = await checkColours(page, null, clicked.join(', '));
+      const index = Math.floor(random() * links.length);
+      const { isPink, isPicking } = links[index];
       const [name, isField] = await page.evaluate((at) => {
         const link = window.links[at];
         return [link.closest('.version')?.ariaLabel ?? link.ariaLabel ?? link.textContent, link.matches('input, textarea')];
       }, index);
-      if (isField) continue; // it only takes the focus
-      clicked.push(name);
-      await pointAtLink(page, index);
-      await settle(page);
-      const [before, asked] = [await look(page), mock.requests.length];
-      await page.mouse.down();
-      await page.mouse.up();
-      await settle(page);
-      if (arePink[index]) assert.deepEqual(await look(page), before, clicked.join(', '));
-      else if (mock.requests.length === asked) assert.notDeepEqual(await look(page), before, clicked.join(', '));
+      if (!isField) { // that one only takes the focus
+        clicked.push(isHeld ? `Ctrl + ${name}` : name);
+        await pointAtLink(page, index);
+        await settle(page);
+        const [before, asked, picked, isListed] = [await look(page), mock.requests.length, await countPicked(page), await page.locator('.file').count() > 0];
+        await page.mouse.down();
+        await page.mouse.up();
+        await settle(page);
+        if (isPink) assert.deepEqual(await look(page), before, clicked.join(', '));
+        else if (isHeld && isPicking) assert.ok(await countPicked(page) < picked, clicked.join(', '));
+        else if (mock.requests.length === asked && (isListed || !isPicking)) assert.notDeepEqual(await look(page), before, clicked.join(', '));
+      }
+      if (isHeld) await page.keyboard.up('Control');
     }
     assert.deepEqual(problems, []);
   });
-});
+}, 8);
