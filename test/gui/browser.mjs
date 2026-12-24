@@ -1,5 +1,7 @@
 // Shared by the browser tests: one mock server and one browser per test file.
+import assert from 'node:assert/strict';
 import { after, before, describe } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { chromium } from 'playwright';
 import { comparePaths, startMock } from '../support/mock-server.mjs';
 
@@ -95,6 +97,16 @@ export async function waitForFiles(page, subject) {
 
 export const selectedShas = (page) => page.locator('.version[aria-selected=true]')
   .evaluateAll((rows) => rows.map((row) => row.dataset.sha));
+
+// For what comes after a while: asks until the answer is as expected.
+export async function eventually(ask, expected, message) {
+  const end = Date.now() + 5000;
+  for (;;) {
+    const answer = await ask();
+    if (Date.now() > end || isDeepStrictEqual(answer, expected)) return assert.deepEqual(answer, expected, message);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+  }
+}
 
 // The small repository, with a refresh that fails: nothing will be drawn again by itself.
 export async function openGarden(shared, t, options) {

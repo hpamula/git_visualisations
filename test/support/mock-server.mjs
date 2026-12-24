@@ -51,8 +51,9 @@ export class FakeRepo {
     return commit.sha;
   }
 
-  commitUpstream(...args) {
-    const commit = this.make(...args);
+  commitUpstream(subject, changes, options) {
+    const { sha: parent } = this.pending.findLast(({ branch }) => branch === null) ?? { sha: this.head };
+    const commit = this.make(subject, changes, { parent, ...options });
     this.pending.push(commit);
     return commit.sha;
   }
@@ -178,7 +179,7 @@ export function comparePaths(a, b) {
   }
 }
 
-function createRandom(seed) { // mulberry32: the same data on every run
+export function createRandom(seed) { // mulberry32: the same data on every run
   let state = seed;
   return () => {
     state = (state + 0x6d2b79f5) | 0;

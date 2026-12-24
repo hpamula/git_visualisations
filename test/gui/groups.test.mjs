@@ -1,0 +1,517 @@
+// Two groups of repositories compared as if each was one repository.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { FakeRepo } from '../support/mock-server.mjs';
+import {
+  eventually, pickOption, pointAtNothing, readPixels, rowPlace, selectedShas, setUp, title, together, versions, waitForFiles,
+} from './browser.mjs';
+
+const shared = setUp();
+
+const GROUPS = 'porównanie grup repo';
+const often = 'często zmieniane';
+
+// Three repositories with a common beginning: the same README.md everywhere, a file that has another name in
+// the south, and files that only one of them has.
+function addRepos(server) {
+  const add = (id) => {
+    server.repos.set(id, new FakeRepo(id));
+    return server.repos.get(id);
+  };
+  const contents = { 'README.md': 'readme', 'app.mjs': 'app', 'lib/old-name.mjs': 'moved', 'lib/new-name.mjs': 'moved' };
+  const north = add('north');
+  north.commit('North begins', { 'README.md': 1000, 'app.mjs': 4000, 'only-north.txt': 500, 'lib/old-name.mjs': 3000 }, { contents });
+  north.commit('North changes the app', { 'app.mjs': 5000 });
+  const south = add('south');
+  south.commit('South begins', { 'README.md': 1000, 'app.mjs': 4000, 'lib/new-name.mjs': 3000 }, { contents });
+  south.commit('South changes the app', { 'app.mjs': 6000 });
+  south.commit('South gets a style', { 'south.css': 800 });
+  add('east').commit('East begins', { 'README.md': 1000, 'app.mjs': 2000, 'east.html': 700 }, { contents: { 'README.md': 'readme' } });
+}
+
+// Opens the page with these repositories; refreshing fails unless told otherwise, so nothing is drawn again.
+const open = (t, { prepare, canRefresh = false, ...options } = {}) => shared.open(t, {
+  address: '#repo=north',
+  prepare: (server) => { server.failRefresh = !canRefresh; addRepos(server); prepare?.(server); },
+  ...options,
+});
+
+const repoButton = (page, repo) => page.locator('.repos').getByText(repo, { exact: true });
+const groupButton = (page, repo, group) => page.getByRole('button', { name: `${repo}, grupa ${group}`, exact: true });
+const hash = (page) => page.evaluate(() => location.hash);
+const groupNote = (page) => page.locator('#panel > .note').first().evaluate((note) => (note.checkVisibility() ? note.textContent : null));
+const facts = async (page) => (await page.locator('header .facts > :not(.legend)').allTextContents()).filter(Boolean);
+const labels = (page) => page.locator('.file').evaluateAll((rows) => rows.map((row) => row.ariaLabel));
+const message = (page, text) => title(page).getByText(text).waitFor();
+
+// Which repositories are in which group, as the buttons say: { north: 1, south: 2 }.
+const members = (page) => page.locator('.repo:not(.heading)').evaluateAll((rows) => Object.fromEntries(rows.flatMap((row) => {
+  const [name, ...groups] = row.querySelectorAll('button');
+  return groups.flatMap((button, index) => (button.ariaPressed === 'true' ? [[name.textContent, index + 1]] : []));
+})));
+
+const all = [
+  '~ app.mjs, 4.9 KB → 5.9 KB south + 2.0 KB east',
+  '+ east.html, 700 B east',
+  '− only-north.txt, 500 B',
+  'README.md, 1000 B, identyczny',
+  '+ south.css, 800 B south',
+  '+ lib/new-name.mjs, 2.9 KB south  taka sama treść: lib/old-name.mjs',
+  '− lib/old-name.mjs, 2.9 KB  taka sama treść: lib/new-name.mjs',
+];
+const address = '#repo=south&g1=north&g2=south,east';
+
+together('two groups of repositories', () => {
+  test('from the buttons to the address, and back with the browser', async (t) => {
+    const { page, problems } = await open(t, { address: '#repo=garden' });
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await members(page), {});
+    assert.equal(await groupNote(page), null);
+
+    // One group alone compares nothing.
+    await groupButton(page, 'north', 1).click();
+    assert.equal(await groupNote(page), 'wskaż jeszcze repo w grupie 2');
+    assert.equal(await hash(page), '#repo=garden&g1=north');
+    assert.deepEqual(await members(page), { north: 1 });
+    await waitForFiles(page, 'Hostile');
+
+    await groupButton(page, 'south', 2).click();
+    await waitForFiles(page, GROUPS);
+    assert.equal(await groupNote(page), null);
+    assert.equal(await hash(page), '#repo=south&g1=north&g2=south', 'the list of versions belongs to one of the members');
+    assert.equal(await repoButton(page, 'south').getAttribute('aria-pressed'), 'true');
+    assert.equal(await versions(page).count(), 3);
+    assert.equal((await labels(page)).length, 6);
+
+    await groupButton(page, 'east', 2).click();
+    await eventually(() => labels(page), all);
+    assert.equal(await hash(page), address);
+    assert.deepEqual(await members(page), { north: 1, south: 2, east: 2 });
+
+    await page.reload();
+    await waitForFiles(page, GROUPS);
+    assert.deepEqual([await labels(page), await members(page), await hash(page)], [all, { north: 1, south: 2, east: 2 }, address]);
+
+    await page.goBack();
+    await eventually(async () => (await labels(page)).length, 6);
+    assert.deepEqual(await members(page), { north: 1, south: 2 });
+    await page.goBack();
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await members(page), { north: 1 });
+    assert.equal(await groupNote(page), 'wskaż jeszcze repo w grupie 2');
+    await page.goBack();
+    await eventually(() => members(page), {});
+    for (let i = 0; i < 3; i += 1) await page.goForward();
+    await waitForFiles(page, GROUPS);
+    await eventually(() => labels(page), all);
+    assert.deepEqual(problems, []);
+  });
+
+  test('an address that makes no sense in part, and a repository in both groups', async (t) => {
+    const { page, problems } = await open(t, { address: `#repo=garden&g1=north,nowhere,south@zzz&g2=south@${'0'.repeat(40)},east` });
+    await message(page, GROUPS);
+    assert.deepEqual(await members(page), { north: 1, south: 2, east: 2 }, 'the later group counts');
+    await message(page, 'wybranej wersji już nie ma');
+    await eventually(() => labels(page), all, 'the newest one takes its place');
+    assert.deepEqual(problems, []);
+  });
+
+  test('the header: numbers of files, sizes of both groups and no history of one version', async (t) => {
+    const { page, problems } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    assert.deepEqual(await facts(page), ['tylko w grupie 1: 2', 'tylko w grupie 2: 3', 'różne: 1', 'identyczne: 1',
+      'razem: 9.3 KB → 14.2 KB', 'największy plik: 5.9 KB']);
+    // Everything is listed at first; only the differences on demand.
+    const scope = page.locator('[aria-label=zakres] [aria-pressed=true]');
+    assert.equal(await scope.innerText(), 'wszystkie');
+    await pickOption(page, 'różnice');
+    assert.deepEqual(await labels(page), all.filter((text) => !text.includes('identyczny')));
+    assert.deepEqual(problems, []);
+  });
+
+  for (const [view, slot, gap] of [['bars', 6, 1], ['names', 24, 4]]) test(`a bar for each copy, in the colour of its repository: ${view}`, async (t) => {
+    const { page, problems } = await open(t, { view, address });
+    await waitForFiles(page, GROUPS);
+    await pointAtNothing(page);
+    const measure = () => page.locator('.files').evaluate((list) => {
+      const { left } = list.getBoundingClientRect();
+      return Object.fromEntries([...list.querySelectorAll('.file')].map((row) => {
+        const { top, height } = row.getBoundingClientRect();
+        const name = row.querySelector('.name') ? [...row.querySelectorAll('.name .directory, .name .base')].map((part) => part.textContent).join('')
+          : row.ariaLabel.replace(/^[+−~] /, '').replace(/, .*$/, '');
+        return [name, {
+          height,
+          facts: [...row.querySelectorAll('.fact')].map((fact) => fact.textContent),
+          parts: [...row.querySelectorAll('.part')].map((part) => {
+            const box = part.getBoundingClientRect();
+            return { look: [part.className.slice(5), box.top - top, box.height], left: box.left - left, width: box.width };
+          }),
+        }];
+      }));
+    });
+    // Two copies in one group share its slot.
+    const [whole, half] = [slot - gap, slot / 2 - gap];
+    const [older, south, east] = ['removed', 'added', 'accent'];
+    const sizes = {
+      'app.mjs': [[older, 0, whole], [south, slot, half], [east, 1.5 * slot, half]],
+      'east.html': [[east, slot, whole]],
+      'only-north.txt': [[older, 0, whole]],
+      'README.md': [['muted', 0, 2 * slot - gap]],
+      'south.css': [[south, slot, whole]],
+      'lib/new-name.mjs': [[south, slot, whole]],
+      'lib/old-name.mjs': [[older, 0, whole]],
+    };
+    const looks = (rows) => Object.fromEntries(Object.entries(rows).map(([name, { parts }]) => [name, parts.map(({ look }) => look)]));
+    const plain = await measure();
+    assert.deepEqual(looks(plain), sizes);
+    for (const { height } of Object.values(plain)) assert.equal(height, 2 * slot + (view === 'bars' ? 2 : 0));
+    const lengths = plain['app.mjs'].parts.map(({ width }) => width);
+    const inLog = [5000, 6000, 2000].map((size) => Math.log2(size + 1) / Math.log2(6001));
+    lengths.forEach((width, index) => assert.ok(Math.abs(width / lengths[1] - inLog[index]) < 1e-3, 'one unit for all'));
+
+    // As many bars again for how often each copy changes.
+    await pickOption(page, often);
+    const rates = {
+      'app.mjs': [[`${older} rate`, 2 * slot, whole], [`${south} rate`, 3 * slot, half], [`${east} rate`, 3.5 * slot, half]],
+      'east.html': [[`${east} rate`, 3 * slot, whole]],
+      'only-north.txt': [[`${older} rate`, 2 * slot, whole]],
+      'README.md': [[`${older} rate`, 2 * slot, whole], [`${south} rate`, 3 * slot, half], [`${east} rate`, 3.5 * slot, half]],
+      'south.css': [[`${south} rate`, 3 * slot, whole]],
+      'lib/new-name.mjs': [[`${south} rate`, 3 * slot, whole]],
+      'lib/old-name.mjs': [[`${older} rate`, 2 * slot, whole]],
+    };
+    const rated = await measure();
+    assert.deepEqual(looks(rated), Object.fromEntries(Object.keys(sizes).map((name) => [name, [...sizes[name], ...rates[name]]])));
+    assert.equal(Object.keys(rated)[0], 'app.mjs', 'the highest rate of all copies counts');
+    const [inNorth, inSouth, inEast] = rated['app.mjs'].parts.slice(3).map(({ width }) => width);
+    assert.ok(Math.abs(inSouth / inNorth - (1 / 3) / (1 / 2)) < 1e-3 && inEast === 0, 'changed in 1 of 2, 1 of 3 and 0 of 1 commits');
+    if (view === 'names') {
+      assert.deepEqual(rated['app.mjs'].facts, ['4.9 KB → 5.9 KB south + 2.0 KB east',
+        'zmieniany w 50% commitów (1 z 2)', 'zmieniany w 33.3% + 0% commitów (1 z 3 + 0 z 1)']);
+      assert.deepEqual(rated['south.css'].facts, ['800 B south', 'zmieniany w 0% commitów (0 z 1)']);
+    }
+    assert.deepEqual(problems, []);
+  });
+
+  test('the legend names the repositories and the versions', async (t) => {
+    const { mock, page, problems } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    const legend = () => page.locator('.legend > span').evaluateAll((items) => items.map((item) => [item.textContent, getComputedStyle(item.firstChild).backgroundColor]));
+    const [removed, added, accent, ext2, muted] = ['rgb(255, 107, 107)', 'rgb(63, 185, 80)', 'rgb(77, 163, 255)', 'rgb(220, 203, 20)', 'rgb(125, 125, 125)'];
+    assert.deepEqual(await legend(), [['1: north', removed], ['2: south', added], ['2: east', accent], ['identyczne', muted]]);
+    await groupButton(page, 'garden', 1).click();
+    await eventually(legend, [['1: garden', removed], ['1: north', accent], ['2: south', added], ['2: east', ext2], ['identyczne', muted]]);
+    // The colours of the bars are the same as in the legend.
+    const colours = await page.locator('.file').filter({ has: page.locator('.part:nth-of-type(3)') }).first().locator('.part')
+      .evaluateAll((parts) => parts.map((part) => getComputedStyle(part).backgroundColor));
+    assert.deepEqual(new Set(colours).size, colours.length);
+    // Two versions of one repository work in the same way.
+    await repoButton(page, 'landscape').click();
+    await page.locator('.file').nth(100).waitFor();
+    await repoButton(page, 'south').click();
+    await waitForFiles(page, 'South gets');
+    await versions(page).nth(2).locator('.check').click();
+    await waitForFiles(page, '→');
+    const [newest,, oldest] = mock.repos.get('south').versions().versions.map(({ sha }) => sha.slice(0, 8));
+    assert.deepEqual(await legend(), [[oldest, removed], [newest, added], ['identyczne', muted]]);
+    assert.deepEqual(problems, []);
+  });
+
+  test('the colours of the pressed buttons are those of the groups', async (t) => {
+    const { page } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    const look = (repo, group) => groupButton(page, repo, group).evaluate((button) => [getComputedStyle(button).backgroundColor, getComputedStyle(button).color]);
+    assert.deepEqual(await look('north', 1), ['rgb(255, 107, 107)', 'rgb(0, 0, 0)']);
+    assert.deepEqual(await look('south', 2), ['rgb(63, 185, 80)', 'rgb(0, 0, 0)']);
+    assert.deepEqual(await look('south', 1), ['rgb(0, 0, 0)', 'rgb(125, 125, 125)']);
+  });
+
+  test('a click on a version changes it in the group', async (t) => {
+    const { mock, page, problems } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    const shas = Object.fromEntries(['north', 'south'].map((id) => [id, mock.repos.get(id).versions().versions.map(({ sha }) => sha)]));
+    const app = async () => (await labels(page)).find((text) => text.includes('app.mjs'));
+    assert.deepEqual(await selectedShas(page), [shas.south[0]]);
+
+    await versions(page).nth(2).click();
+    await eventually(app, '~ app.mjs, 4.9 KB → 3.9 KB south + 2.0 KB east');
+    assert.deepEqual(await selectedShas(page), [shas.south[2]]);
+    assert.ok((await hash(page)).endsWith(`&g1=north&g2=south@${shas.south[2]},east`), await hash(page));
+    assert.ok(!(await labels(page)).some((text) => text.includes('south.css')), 'the whole version is replaced');
+    // Two versions of one member are never compared here: a dot or Ctrl also only changes the version.
+    await versions(page).nth(1).locator('.check').click();
+    await eventually(app, '~ app.mjs, 4.9 KB → 5.9 KB south + 2.0 KB east');
+    assert.deepEqual(await selectedShas(page), [shas.south[1]]);
+    await versions(page).nth(2).click({ modifiers: ['Control'] });
+    await eventually(app, '~ app.mjs, 4.9 KB → 3.9 KB south + 2.0 KB east');
+    assert.deepEqual(await selectedShas(page), [shas.south[2]]);
+
+    // Another member has a list and a choice of its own; the comparison stays on the screen.
+    const files = () => mock.requests.filter((request) => request.includes('/files/')).length;
+    const asked = files();
+    await repoButton(page, 'north').click();
+    await versions(page).filter({ hasText: 'North begins' }).waitFor();
+    assert.deepEqual(await selectedShas(page), [shas.north[0]]);
+    assert.equal(await app(), '~ app.mjs, 4.9 KB → 3.9 KB south + 2.0 KB east');
+    assert.equal(files(), asked, 'nothing is asked for again');
+    await versions(page).nth(1).click();
+    await eventually(app, '~ app.mjs, 3.9 KB → 3.9 KB south + 2.0 KB east');
+    await repoButton(page, 'south').click();
+    await versions(page).filter({ hasText: 'South begins' }).waitFor();
+    assert.deepEqual(await selectedShas(page), [shas.south[2]], 'the choice is not lost');
+
+    // Without the member that differs the oldest versions have the same app.
+    await groupButton(page, 'east', 2).click();
+    await eventually(app, 'app.mjs, 3.9 KB, identyczny');
+    const both = `&g1=north@${shas.north[1]}&g2=south@${shas.south[2]}`;
+    assert.ok((await hash(page)).endsWith(both), await hash(page));
+    await page.reload();
+    await waitForFiles(page, GROUPS);
+    assert.equal(await app(), 'app.mjs, 3.9 KB, identyczny');
+    assert.deepEqual(await selectedShas(page), [shas.south[2]]);
+    // The newest version is not named in the address, so that it stays the newest one.
+    await versions(page).nth(0).click();
+    await eventually(app, '~ app.mjs, 3.9 KB → 5.9 KB');
+    assert.ok((await hash(page)).endsWith(`&g1=north@${shas.north[1]}&g2=south`), await hash(page));
+    await page.goBack();
+    await eventually(app, 'app.mjs, 3.9 KB, identyczny');
+    assert.deepEqual(await selectedShas(page), [shas.south[2]]);
+    assert.deepEqual(problems, []);
+  });
+
+  test('ways out: a button pressed again, the last member, another repository', async (t) => {
+    const { page, problems } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    // From one group to the other.
+    await groupButton(page, 'east', 1).click();
+    await eventually(() => members(page), { north: 1, south: 2, east: 1 });
+    await eventually(async () => (await labels(page))[0], '~ app.mjs, 4.9 KB north + 2.0 KB east → 5.9 KB');
+    // Without the last member of a group there is no comparison, but the other group stays.
+    await groupButton(page, 'south', 2).click();
+    await waitForFiles(page, 'South gets');
+    assert.deepEqual(await members(page), { north: 1, east: 1 });
+    assert.equal(await groupNote(page), 'wskaż jeszcze repo w grupie 2');
+    assert.deepEqual(await labels(page), ['app.mjs, 5.9 KB', 'README.md, 1000 B', 'south.css, 800 B', 'lib/new-name.mjs, 2.9 KB']);
+    assert.equal(await page.locator('.legend').innerText().then((text) => text.includes('north')), false);
+    await page.goBack();
+    await waitForFiles(page, GROUPS);
+
+    // A repository from outside ends the comparison and empties both groups.
+    await repoButton(page, 'garden').click();
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await members(page), {});
+    assert.equal(await groupNote(page), null);
+    assert.equal(await hash(page), '#repo=garden');
+    await page.goBack();
+    await waitForFiles(page, GROUPS);
+    assert.deepEqual(await members(page), { north: 1, south: 2, east: 1 });
+    // With one group only, picking a repository keeps it.
+    await groupButton(page, 'south', 2).click();
+    await waitForFiles(page, 'South gets');
+    await repoButton(page, 'garden').click();
+    await waitForFiles(page, 'Hostile');
+    assert.deepEqual(await members(page), { north: 1, east: 1 });
+    assert.deepEqual(problems, []);
+  });
+
+  test('a comparison of two versions gives way to groups, and the other way round', async (t) => {
+    const { mock, page, problems } = await open(t, { address: '#repo=south' });
+    await waitForFiles(page, 'South gets');
+    await versions(page).nth(2).locator('.check').click();
+    await waitForFiles(page, '→');
+    await groupButton(page, 'south', 1).click();
+    assert.match(await title(page).innerText(), /→/);
+    await groupButton(page, 'east', 2).click();
+    await waitForFiles(page, GROUPS);
+    assert.deepEqual(await selectedShas(page), [mock.repos.get('south').head], 'a member takes part with one version');
+    assert.equal((await labels(page))[0], '~ app.mjs, 5.9 KB → 2.0 KB');
+    await page.goBack();
+    await waitForFiles(page, '→');
+    assert.equal((await selectedShas(page)).length, 2);
+    assert.deepEqual(problems, []);
+  });
+});
+
+together('groups that are loading', () => {
+  const progress = (page) => page.locator('.progress').evaluate((line) => {
+    if (!line.checkVisibility()) return null;
+    const { left, top, width, height } = line.getBoundingClientRect();
+    const view = document.querySelector('#view').getBoundingClientRect();
+    if (left !== view.left || top !== view.top || height !== 2) return 'not at the top of the view';
+    return Math.round((width / view.width) * 100);
+  });
+  const status = (page) => page.locator('header .status').innerText();
+
+  test('a line at the top shows how far it is, first without and then with the files', async (t) => {
+    const { page, problems } = await open(t, { address, prepare: (server) => { server.delay('/files/', 500); server.delay('/north/history', 1200); } });
+    // The versions, the files and the history of each of three members. The histories of two come at once.
+    await eventually(() => progress(page), Math.round((5 / 9) * 100));
+    assert.equal(await status(page), 'porównuję… 5 z 9');
+    assert.equal(await page.locator('.file').count(), 0);
+    await page.locator('.file').first().waitFor();
+    assert.deepEqual(await labels(page), all);
+    assert.deepEqual([await progress(page), await status(page)], [Math.round((8 / 9) * 100), 'porównuję… 8 z 9'], 'the last history is on its way');
+    assert.equal(await page.locator('.progress').evaluate((line) => getComputedStyle(line).backgroundColor), 'rgb(77, 163, 255)');
+    await eventually(() => progress(page), null);
+    assert.equal(await status(page), '');
+    assert.deepEqual(problems, []);
+  });
+
+  test('the order by changes waits for all histories', async (t) => {
+    const { page, problems } = await open(t, { address, prepare: (server) => server.delay('/east/history', 700) });
+    await page.locator('.file').first().waitFor();
+    await pickOption(page, often);
+    assert.equal(await page.locator('.rate').count(), 0);
+    assert.deepEqual(await labels(page), all);
+    await page.locator('.rate').first().waitFor({ state: 'attached' });
+    assert.equal(await page.locator('.rate').count(), 11, 'one for every copy');
+    assert.deepEqual(problems, []);
+  });
+
+  test('another choice in the meantime wins, and leaves no line behind', async (t) => {
+    const { mock, page, problems } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    mock.delay('/north/files/', 600);
+    await repoButton(page, 'north').click();
+    await versions(page).filter({ hasText: 'North begins' }).waitFor();
+    await versions(page).nth(1).click();
+    await eventually(async () => (await progress(page)) > 0, true);
+    assert.deepEqual(await labels(page), all, 'the files stay until others come');
+    await repoButton(page, 'garden').click();
+    await waitForFiles(page, 'Hostile');
+    assert.equal(await progress(page), null);
+    await page.waitForTimeout(800);
+    assert.equal(await status(page), '');
+    assert.match(await title(page).innerText(), /Hostile/);
+    assert.deepEqual(problems, []);
+  });
+
+  for (const part of ['files', 'versions']) test(`one repository that cannot be read: an error, and a way back: ${part}`, async (t) => {
+    const { mock, page, problems } = await open(t, { address, prepare: (server) => server.fail(`/east/${part}`, 500, 'internal') });
+    await message(page, 'błąd serwera');
+    assert.equal(await page.locator('.file').count(), 0);
+    assert.equal(await progress(page), null);
+    assert.deepEqual(await members(page), { north: 1, south: 2, east: 2 });
+    // Without it the others can be compared.
+    await groupButton(page, 'east', 2).click();
+    await waitForFiles(page, GROUPS);
+    assert.equal((await labels(page)).length, 6);
+    await groupButton(page, 'east', 2).click();
+    await message(page, 'błąd serwera');
+    // It is asked for again, also when the remote does not answer.
+    mock.fail(`/east/${part}`);
+    await page.getByText('odśwież', { exact: true }).click();
+    await waitForFiles(page, GROUPS);
+    await eventually(() => labels(page), all);
+    assert.deepEqual(problems, []);
+  });
+
+  test('a history that cannot be read does not spoil the comparison', async (t) => {
+    const { page, problems } = await open(t, { address, prepare: (server) => server.fail('/east/history', 500, 'internal') });
+    await waitForFiles(page, GROUPS);
+    assert.deepEqual(await labels(page), all);
+    await pickOption(page, often);
+    assert.equal(await page.locator('.rate').count(), 0);
+    assert.deepEqual(await labels(page), all, 'the order of directories');
+    assert.deepEqual(problems, []);
+  });
+
+  test('a session that ends on the way: after logging in the same groups are compared', async (t) => {
+    const { mock, page, problems } = await open(t, { address, prepare: (server) => server.delay('/files/', 300) });
+    await eventually(async () => (await progress(page)) > 0, true);
+    mock.fail('/north/files/', 401, 'unauthorized');
+    mock.logOut();
+    await versions(page).nth(1).click();
+    const input = page.locator('main input[type=password]');
+    await input.waitFor();
+    assert.equal(await page.locator('.version, .file, .repos button').count(), 0);
+    assert.equal(await page.locator('.note').evaluateAll((notes) => notes.filter((note) => note.checkVisibility()).length), 0);
+    mock.fail('/north/files/');
+    await input.fill(mock.password);
+    await input.press('Enter');
+    await waitForFiles(page, GROUPS);
+    assert.deepEqual(await members(page), { north: 1, south: 2, east: 2 });
+    const [, second] = mock.repos.get('south').versions().versions;
+    assert.deepEqual(await selectedShas(page), [second.sha]);
+    assert.equal(await page.locator('.progress').isVisible(), false);
+    assert.deepEqual(problems, []);
+  });
+});
+
+together('groups and what is new', () => {
+  test('all members are refreshed; the newest versions follow, a chosen one stays', async (t) => {
+    const { mock, page, problems } = await open(t, { address, canRefresh: true });
+    await waitForFiles(page, GROUPS);
+    const refreshed = () => mock.requests.filter((request) => request.endsWith('/refresh')).map((request) => request.split('/')[3]).sort();
+    await eventually(refreshed, ['east', 'north', 'south']);
+    await versions(page).nth(1).click(); // before the style
+    await eventually(async () => (await labels(page)).length, all.length - 1);
+    for (const id of ['north', 'south', 'east']) mock.repos.get(id).commitUpstream(`News in the ${id}`, { [`${id}-news.txt`]: 10 });
+    await page.getByText('odśwież', { exact: true }).click();
+    await eventually(async () => (await labels(page)).filter((text) => text.includes('news')), ['+ east-news.txt, 10 B east', '− north-news.txt, 10 B']);
+    await eventually(() => versions(page).count(), 4);
+    const [, , chosen] = mock.repos.get('south').versions().versions;
+    assert.deepEqual(await selectedShas(page), [chosen.sha]);
+    await eventually(refreshed, ['east', 'east', 'north', 'north', 'south', 'south']);
+    assert.deepEqual(problems, []);
+  });
+
+  test('picked files stay for as long as groups are compared, with the names of repositories', async (t) => {
+    const { page, problems } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    const lines = () => page.locator('.selection').evaluate((field) => (field.checkVisibility() ? field.querySelector('textarea').value.split('\n') : null));
+    for (const index of [6, 0, 3]) {
+      const { x, y } = await rowPlace(page, index);
+      await page.mouse.click(x + 300, y);
+    }
+    assert.deepEqual(await lines(), ['~ app.mjs  4.9 KB → 5.9 KB south + 2.0 KB east', 'README.md  1000 B, identyczny',
+      '− lib/old-name.mjs  2.9 KB  taka sama treść: lib/new-name.mjs']);
+    await groupButton(page, 'north', 1).click();
+    await waitForFiles(page, 'South gets');
+    assert.equal(await lines(), null, 'one version is another place');
+    await groupButton(page, 'north', 1).click();
+    await waitForFiles(page, GROUPS);
+    const { x, y } = await rowPlace(page, 0);
+    await page.mouse.click(x + 300, y);
+    await groupButton(page, 'east', 2).click();
+    await eventually(lines, ['~ app.mjs  4.9 KB → 5.9 KB'], 'another member is not another place');
+    assert.deepEqual(problems, []);
+  });
+
+  test('files and versions of the open member stand out together', async (t) => {
+    const { page, problems } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    const touched = (list, row) => page.locator(list).evaluate((element, selector) => (element.classList.contains('marking')
+      ? [...element.querySelectorAll(selector)].flatMap((one, index) => (one.classList.contains('touched') ? [index] : [])) : null), row);
+    await eventually(async () => {
+      await versions(page).nth(1).hover();
+      const result = await touched('.files', '.file');
+      await pointAtNothing(page);
+      return result;
+    }, [0]);
+    await versions(page).nth(2).hover();
+    assert.deepEqual(await touched('.files', '.file'), [0, 3, 5]);
+    const { x, y } = await rowPlace(page, 0);
+    await page.mouse.move(x + 300, y);
+    assert.deepEqual(await touched('.versions', '.version'), [1, 2]);
+    await repoButton(page, 'north').click();
+    await versions(page).filter({ hasText: 'North begins' }).waitFor();
+    await page.mouse.move(x + 300, y);
+    await eventually(() => touched('.versions', '.version'), [0, 1], 'now those of the other member');
+    assert.deepEqual(problems, []);
+  });
+
+  test('what is painted: halves of a slot and one bar in the place of two', async (t) => {
+    const { page } = await open(t, { address });
+    await waitForFiles(page, GROUPS);
+    await pointAtNothing(page);
+    const { x, y } = await page.locator('.files').boundingBox();
+    const { width, pixels } = await readPixels(page, { x: x + 16, y, width: 20, height: 7 * 14 });
+    const column = (index) => Array.from({ length: 14 }, (_, line) => pixels[(index * 14 + line) * width]);
+    const [bg, removed, added, accent, muted] = [0, 0xff6b6b, 0x3fb950, 0x4da3ff, 0x7d7d7d];
+    const lines = (...counts) => counts.flatMap(([count, colour]) => Array(count).fill(colour));
+    assert.deepEqual(column(0), lines([5, removed], [1, bg], [2, added], [1, bg], [2, accent], [3, bg]));
+    assert.deepEqual(column(1), lines([6, bg], [5, accent], [3, bg]));
+    assert.deepEqual(column(3), lines([11, muted], [3, bg]));
+  });
+});
