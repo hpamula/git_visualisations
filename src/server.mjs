@@ -2,11 +2,15 @@
 import { createServer as createHttpServer } from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { createAuth } from './auth.mjs';
 import { mostPopular } from './extensions.mjs';
 
 const MAX_BODY_BYTES = 4096;
+const MIN_GZIP_BYTES = 4096; // shorter answers go as they are
 const MAX_EXTENSIONS = 5;
+const compress = promisify(gzip);
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/i;
 
 const SECURITY_HEADERS = {
@@ -188,14 +192,19 @@ export function createServer({ repos, password, publicDir, log = () => {}, now }
       const { status, code, message, headers } = known ? error : new HttpError(500, 'internal', 'Internal error');
       reply = { status, body: JSON.stringify({ error: { code, message } }), headers };
     }
-    const { status, body = '', headers } = reply;
+    const { status, headers } = reply;
+    let body = Buffer.from(reply.body ?? '');
+    // The way to the browser is often a tunnel, and long lists get several times shorter.
+    const isZipped = body.length >= MIN_GZIP_BYTES && /\bgzip\b/.test(req.headers['accept-encoding']);
+    if (isZipped) body = await compress(body, { level: 1 });
     res.writeHead(status, {
       ...SECURITY_HEADERS,
       'Cache-Control': 'no-store',
       ...(status === 204 ? {} : {
         'Content-Type': 'application/json; charset=utf-8',
-        'Content-Length': Buffer.byteLength(body),
+        'Content-Length': body.length,
       }),
+      ...(isZipped ? { 'Content-Encoding': 'gzip' } : {}),
       ...headers,
     });
     res.end(body);
